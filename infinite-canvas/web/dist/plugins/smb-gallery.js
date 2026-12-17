@@ -1,4 +1,4 @@
-// SMB 图库插件：浏览 Windows 已连接的 SMB 共享（UNC 或映射盘），点选图片加入画布成为图片节点。
+// SMB 图库插件：浏览 Windows 已连接的 SMB 共享（UNC 或映射盘），确认使用后可直接作为图片输入给连到的节点，也可加入画布成为图片节点。
 // 浏览器不直连 SMB；由启动器的 /plugins/smb-gallery/ 接口只读读取，缩略图由启动器缓存到本机。
 export default function (runtime) {
     const { React } = runtime;
@@ -9,6 +9,12 @@ export default function (runtime) {
     const API_BASE = "/plugins/smb-gallery/api";
     const PAGE_SIZE = 48;
     const LAST_PATH_KEY = "lastPath";
+
+    // 图库节点本身作为上游资源：确认使用后，连到的生成节点/提示词桥可直接读取这张图。
+    const selectedImageResource = (node) => {
+        const selected = node?.metadata?.selectedImage;
+        return selected && selected.url ? { kind: "image", url: String(selected.url) } : null;
+    };
 
     const UI = {
         title: "SMB 图库",
@@ -29,6 +35,9 @@ export default function (runtime) {
         up: "↑ 上一级",
         searchPlaceholder: "在当前文件夹按文件名搜索",
         addToCanvas: "加入画布",
+        useImage: "确认使用",
+        inUse: "使用中",
+        used: "已确认，连到的节点会直接读取这张图",
         adding: "正在读取原图…",
         download: "下载原图",
         close: "关闭",
@@ -36,7 +45,7 @@ export default function (runtime) {
         emptyFolder: "这个文件夹里没有图片",
         emptyFolderWithSubfolders: "这个文件夹里没有图片，点上面的文件夹继续",
         emptySearch: "没有匹配的文件名",
-        hint: "点击缩略图选择，双击直接加入画布。网格显示缩略图，加入画布时读取原图。",
+        hint: "点击缩略图选择，再点「确认使用」直接给连到的节点读取（不新建图片节点）；双击也会确认使用。「加入画布」仍可生成图片节点。",
         errorTitle: "读取失败",
         retry: "重试",
         notImageFolder: "这里不是图片文件夹",
@@ -230,6 +239,7 @@ export default function (runtime) {
     function Content({ ctx }) {
         const theme = ctx.theme;
         const storedPath = String(ctx.node.metadata?.smbPath || "").trim();
+        const confirmed = ctx.node?.metadata?.selectedImage;
         const [rootPath, setRootPath] = useState(storedPath);
         const [currentPath, setCurrentPath] = useState(storedPath);
         const [configuring, setConfiguring] = useState(!storedPath);
@@ -439,6 +449,24 @@ export default function (runtime) {
             [ctx],
         );
 
+        const useEntry = useCallback(
+            (entry) => {
+                if (!entry) return;
+                ctx.updateMetadata({
+                    selectedImage: {
+                        kind: "image",
+                        url: entry.url,
+                        name: entry.name || "SMB 图片",
+                        path: entry.path || "",
+                        source: "smb",
+                        bytes: entry.size,
+                    },
+                });
+                setNotice(UI.used);
+            },
+            [ctx],
+        );
+
         if (configuring) {
             return h(SetupView, {
                 theme,
@@ -462,7 +490,11 @@ export default function (runtime) {
                 },
             },
             h("span", { style: { fontSize: 13, fontWeight: 700, whiteSpace: "nowrap" } }, UI.title),
-            h("span", { style: { flex: 1, minWidth: 0, fontSize: 11, color: theme.node.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, notice || rootPath),
+            h(
+                "span",
+                { style: { flex: 1, minWidth: 0, fontSize: 11, color: theme.node.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
+                notice || (confirmed?.name ? `${UI.inUse}：${confirmed.name}` : rootPath),
+            ),
             h(
                 "button",
                 { type: "button", "data-smbgallery-action": "refresh", style: { ...buttonStyle(theme), padding: "3px 8px" }, onClick: refresh },
@@ -649,7 +681,7 @@ export default function (runtime) {
                                       },
                                       onDoubleClick: (event) => {
                                           event.stopPropagation();
-                                          void addEntry(entry);
+                                          useEntry(entry);
                                       },
                                       style: {
                                           display: "flex",
@@ -793,9 +825,19 @@ export default function (runtime) {
                       "button",
                       {
                           type: "button",
+                          "data-smbgallery-action": "use",
+                          style: buttonStyle(theme, true),
+                          onClick: () => useEntry(selected),
+                      },
+                      confirmed?.path === selected.path ? UI.inUse : UI.useImage,
+                  ),
+                  h(
+                      "button",
+                      {
+                          type: "button",
                           "data-smbgallery-action": "add",
                           disabled: adding,
-                          style: { ...buttonStyle(theme, true), opacity: adding ? 0.55 : 1 },
+                          style: { ...buttonStyle(theme), opacity: adding ? 0.55 : 1 },
                           onClick: () => void addEntry(selected),
                       },
                       adding ? UI.adding : UI.addToCanvas,
@@ -846,8 +888,8 @@ export default function (runtime) {
     return {
         id: "smb-gallery",
         name: "SMB 图库",
-        version: "1.0.0",
-        description: "浏览 Windows 已连接的 SMB 共享（UNC 或映射盘）。首次连接填共享路径；缩略图缓存在本机，点选图片加入画布成为图片节点。",
+        version: "1.1.0",
+        description: "浏览 Windows 已连接的 SMB 共享（UNC 或映射盘）。首次连接填共享路径；缩略图缓存在本机。确认使用后图库节点可直接作为图片输入给连到的节点，也可加入画布成为图片节点。",
         defaultEnabled: true,
         nodes: [
             {
@@ -856,6 +898,8 @@ export default function (runtime) {
                 icon: h("span", { style: { fontSize: 9, fontWeight: 800, letterSpacing: "-.03em" } }, "SMB"),
                 showInCreateMenu: true,
                 defaultSize: { width: 860, height: 680 },
+                hasSourceHandle: true,
+                resource: selectedImageResource,
                 Content,
             },
         ],

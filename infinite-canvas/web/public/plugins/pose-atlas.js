@@ -37,6 +37,9 @@ export default function (runtime) {
             images: "张",
             loadMore: "加载更多",
             addToCanvas: "加入画布",
+            useImage: "确认使用",
+            inUse: "使用中",
+            used: "已确认，连到的节点会直接读取这张图",
             download: "下载原图",
             copyName: "复制名称",
             close: "关闭",
@@ -46,7 +49,7 @@ export default function (runtime) {
             retry: "重试",
             selected: "已选",
             total: "共",
-            hint: "点缩略图选择，再点「加入画布」生成图片节点；图片节点可直接连到生成节点。",
+            hint: "点缩略图选择，再点「确认使用」直接给连到的节点读取，不会新建图片节点；仍可用「加入画布」生成图片节点。",
             credit: "素材：RuiC-PoseAtlas / ComfyUI-PoseAtlas（© giaaibusi）",
         },
         en: {
@@ -73,6 +76,9 @@ export default function (runtime) {
             images: "images",
             loadMore: "Load more",
             addToCanvas: "Add to canvas",
+            useImage: "Use this image",
+            inUse: "In use",
+            used: "Confirmed — connected nodes will read this image",
             download: "Download",
             copyName: "Copy name",
             close: "Close",
@@ -82,7 +88,7 @@ export default function (runtime) {
             retry: "Retry",
             selected: "Selected",
             total: "Total",
-            hint: "Click a thumbnail to select, then Add to canvas to create an image node that can connect to generators.",
+            hint: "Click a thumbnail, then Use this image so connected nodes read it directly (no image node is created). Add to canvas still creates an image node.",
             credit: "Data: RuiC-PoseAtlas / ComfyUI-PoseAtlas (© giaaibusi)",
         },
         ja: {
@@ -109,6 +115,9 @@ export default function (runtime) {
             images: "枚",
             loadMore: "もっと読み込む",
             addToCanvas: "キャンバスに追加",
+            useImage: "この画像を使う",
+            inUse: "使用中",
+            used: "選択しました。接続先ノードがこの画像を読み込みます",
             download: "原図ダウンロード",
             copyName: "名前をコピー",
             close: "閉じる",
@@ -118,7 +127,7 @@ export default function (runtime) {
             retry: "再試行",
             selected: "選択中",
             total: "合計",
-            hint: "サムネイルを選んで「キャンバスに追加」を押すと画像ノードが作られ、生成ノードに接続できます。",
+            hint: "サムネイルを選んで「この画像を使う」を押すと、接続先ノードが直接読み込みます（画像ノードは作りません）。「キャンバスに追加」で画像ノードを作ることもできます。",
             credit: "素材：RuiC-PoseAtlas / ComfyUI-PoseAtlas（© giaaibusi）",
         },
     };
@@ -151,6 +160,12 @@ export default function (runtime) {
     };
 
     const assetUrl = (relative) => ASSET_BASE + String(relative || "").replace(/^\/+/, "");
+
+    // 图库节点本身作为上游资源：确认使用后，连到的生成节点/提示词桥可直接读取这张图。
+    const selectedImageResource = (node) => {
+        const selected = node?.metadata?.selectedImage;
+        return selected && selected.url ? { kind: "image", url: String(selected.url) } : null;
+    };
 
     const readLang = () => {
         try {
@@ -336,6 +351,7 @@ export default function (runtime) {
         const [notice, setNotice] = useState("");
         const placedRef = useRef([]);
         const T = UI[lang] || UI.zh;
+        const confirmed = ctx.node?.metadata?.selectedImage;
 
         useEffect(() => {
             let alive = true;
@@ -498,6 +514,24 @@ export default function (runtime) {
             [ctx, lang, T],
         );
 
+        const useEntry = useCallback(
+            (entry) => {
+                if (!entry) return;
+                ctx.updateMetadata({
+                    selectedImage: {
+                        kind: "image",
+                        url: assetUrl(entry.file),
+                        name: entryTitle(entry, lang).slice(0, 160),
+                        file: entry.file,
+                        collection: entry.collection || "",
+                        source: "poseatlas",
+                    },
+                });
+                setNotice(T.used);
+            },
+            [ctx, lang, T],
+        );
+
         const downloadEntry = (entry) => {
             if (!entry) return;
             const url = assetUrl(entry.file);
@@ -552,7 +586,7 @@ export default function (runtime) {
             h(
                 "span",
                 { style: { flex: 1, minWidth: 0, fontSize: 11, color: theme.node.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
-                notice ? notice : `${T.total} ${entries.length || "…"} ${T.items}`,
+                notice ? notice : confirmed?.name ? `${T.inUse}：${confirmed.name}` : `${T.total} ${entries.length || "…"} ${T.items}`,
             ),
             h(
                 "select",
@@ -852,7 +886,17 @@ export default function (runtime) {
                           `${selected.label || ""}`,
                       ),
                   ),
-                  h("button", { type: "button", "data-poseatlas-action": "add", style: buttonStyle(theme, true), onClick: () => addToCanvas(selected) }, T.addToCanvas),
+                  h(
+                      "button",
+                      {
+                          type: "button",
+                          "data-poseatlas-action": "use",
+                          style: buttonStyle(theme, true),
+                          onClick: () => useEntry(selected),
+                      },
+                      confirmed?.file === selected.file ? T.inUse : T.useImage,
+                  ),
+                  h("button", { type: "button", "data-poseatlas-action": "add", style: buttonStyle(theme), onClick: () => addToCanvas(selected) }, T.addToCanvas),
                   h("button", { type: "button", "data-poseatlas-action": "download", style: buttonStyle(theme), onClick: () => downloadEntry(selected) }, T.download),
                   h("button", { type: "button", "data-poseatlas-action": "copy", style: buttonStyle(theme), onClick: () => copyEntryName(selected) }, T.copyName),
                   h(
@@ -920,8 +964,8 @@ export default function (runtime) {
     return {
         id: "poseatlas",
         name: "PoseAtlas 图库",
-        version: "1.0.0",
-        description: "姿势 / 服饰 / 肖像三图鉴，点选后一键加入画布成为图片节点。素材来自 RuiC-PoseAtlas / ComfyUI-PoseAtlas（© giaaibusi）。",
+        version: "1.1.0",
+        description: "姿势 / 服饰 / 肖像三图鉴；确认使用后图库节点可直接作为图片输入给连到的节点，也可加入画布成为图片节点。素材来自 RuiC-PoseAtlas / ComfyUI-PoseAtlas（© giaaibusi）。",
         defaultEnabled: true,
         nodes: [
             {
@@ -931,6 +975,8 @@ export default function (runtime) {
                 showInCreateMenu: true,
                 defaultSize: { width: 860, height: 680 },
                 defaultMetadata: { collection: "pose" },
+                hasSourceHandle: true,
+                resource: selectedImageResource,
                 Content,
             },
         ],
