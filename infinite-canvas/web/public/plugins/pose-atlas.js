@@ -8,6 +8,7 @@ export default function (runtime) {
 
     const NODE_TYPE = "poseatlas:gallery";
     const ASSET_BASE = "/plugins/pose-atlas-assets/";
+    const DEPTH_API = "/plugins/pose-atlas-depth/api/ensure";
     const LANG_KEY = "poseatlas-canvas-lang";
     const PAGE_SIZE = 48;
     const COLLECTIONS = ["pose", "costume", "portrait"];
@@ -40,6 +41,12 @@ export default function (runtime) {
             useImage: "确认使用",
             inUse: "使用中",
             used: "已确认，连到的节点会直接读取这张图",
+            useDepth: "使用深度图",
+            depthLoading: "正在拉取深度图…",
+            depthReady: "已拉取深度图，可以确认使用",
+            depthFailed: "深度图拉取失败：",
+            depthTag: "（深度图）",
+            depthHint: "仅姿势集有深度图；勾选后按需拉取这一张并缓存到本机",
             download: "下载原图",
             copyName: "复制名称",
             close: "关闭",
@@ -49,8 +56,8 @@ export default function (runtime) {
             retry: "重试",
             selected: "已选",
             total: "共",
-            hint: "点缩略图选择，再点「确认使用」直接给连到的节点读取，不会新建图片节点；仍可用「加入画布」生成图片节点。",
-            credit: "素材：RuiC-PoseAtlas / ComfyUI-PoseAtlas（© giaaibusi）",
+            hint: "点缩略图选择，再点「确认使用」直接给连到的节点读取，不会新建图片节点；仍可用「加入画布」生成图片节点。姿势选中后可勾选「使用深度图」，按需拉取这一张的深度图。",
+            credit: "素材：RuiC-PoseAtlas / ComfyUI-PoseAtlas / POSE-DB-02（© giaaibusi）",
         },
         en: {
             title: "PoseAtlas Gallery",
@@ -79,6 +86,12 @@ export default function (runtime) {
             useImage: "Use this image",
             inUse: "In use",
             used: "Confirmed — connected nodes will read this image",
+            useDepth: "Use depth map",
+            depthLoading: "Fetching depth map…",
+            depthReady: "Depth map ready — confirm to use it",
+            depthFailed: "Depth fetch failed: ",
+            depthTag: " (depth)",
+            depthHint: "Only poses have depth maps; checking fetches this one image on demand and caches it locally",
             download: "Download",
             copyName: "Copy name",
             close: "Close",
@@ -88,8 +101,8 @@ export default function (runtime) {
             retry: "Retry",
             selected: "Selected",
             total: "Total",
-            hint: "Click a thumbnail, then Use this image so connected nodes read it directly (no image node is created). Add to canvas still creates an image node.",
-            credit: "Data: RuiC-PoseAtlas / ComfyUI-PoseAtlas (© giaaibusi)",
+            hint: "Click a thumbnail, then Use this image so connected nodes read it directly (no image node is created). Add to canvas still creates an image node. For poses, check Use depth map after selecting to fetch that image's depth map on demand.",
+            credit: "Data: RuiC-PoseAtlas / ComfyUI-PoseAtlas / POSE-DB-02 (© giaaibusi)",
         },
         ja: {
             title: "PoseAtlas ギャラリー",
@@ -118,6 +131,12 @@ export default function (runtime) {
             useImage: "この画像を使う",
             inUse: "使用中",
             used: "選択しました。接続先ノードがこの画像を読み込みます",
+            useDepth: "深度マップを使う",
+            depthLoading: "深度マップを取得中…",
+            depthReady: "深度マップを取得しました。確認して使用できます",
+            depthFailed: "深度マップの取得に失敗：",
+            depthTag: "（深度マップ）",
+            depthHint: "深度マップはポーズ集のみ。チェックすると、この1枚だけをオンデマンドで取得してローカルに保存します",
             download: "原図ダウンロード",
             copyName: "名前をコピー",
             close: "閉じる",
@@ -127,8 +146,8 @@ export default function (runtime) {
             retry: "再試行",
             selected: "選択中",
             total: "合計",
-            hint: "サムネイルを選んで「この画像を使う」を押すと、接続先ノードが直接読み込みます（画像ノードは作りません）。「キャンバスに追加」で画像ノードを作ることもできます。",
-            credit: "素材：RuiC-PoseAtlas / ComfyUI-PoseAtlas（© giaaibusi）",
+            hint: "サムネイルを選んで「この画像を使う」を押すと、接続先ノードが直接読み込みます（画像ノードは作りません）。「キャンバスに追加」で画像ノードを作ることもできます。ポーズは選択後に「深度マップを使う」をチェックすると、この1枚だけをオンデマンドで取得します。",
+            credit: "素材：RuiC-PoseAtlas / ComfyUI-PoseAtlas / POSE-DB-02（© giaaibusi）",
         },
     };
 
@@ -160,6 +179,24 @@ export default function (runtime) {
     };
 
     const assetUrl = (relative) => ASSET_BASE + String(relative || "").replace(/^\/+/, "");
+
+    async function fetchPoseDepth(file) {
+        const response = await fetch(`${DEPTH_API}?file=${encodeURIComponent(file)}`, { cache: "no-store" });
+        const contentType = String(response.headers.get("content-type") || "");
+        if (!contentType.includes("application/json")) {
+            throw new Error("启动器还没有深度图接口，请重启启动器");
+        }
+        let data = null;
+        try {
+            data = await response.json();
+        } catch {
+            data = null;
+        }
+        if (!response.ok || !data || data.ok === false || !data.url) {
+            throw new Error((data && data.error) || `HTTP ${response.status}`);
+        }
+        return { file, url: String(data.url) };
+    }
 
     // 图库节点本身作为上游资源：确认使用后，连到的生成节点/提示词桥可直接读取这张图。
     const selectedImageResource = (node) => {
@@ -349,6 +386,10 @@ export default function (runtime) {
         const [limit, setLimit] = useState(PAGE_SIZE);
         const [selected, setSelected] = useState(null);
         const [notice, setNotice] = useState("");
+        const [depthChoice, setDepthChoice] = useState(false);
+        const [depthInfo, setDepthInfo] = useState(null);
+        const [depthLoading, setDepthLoading] = useState(false);
+        const depthSeqRef = useRef(0);
         const placedRef = useRef([]);
         const T = UI[lang] || UI.zh;
         const confirmed = ctx.node?.metadata?.selectedImage;
@@ -372,6 +413,24 @@ export default function (runtime) {
             const timer = window.setTimeout(() => setNotice(""), 1800);
             return () => window.clearTimeout(timer);
         }, [notice]);
+
+        useEffect(() => {
+            const restore = Boolean(
+                selected &&
+                    selected.collection === "pose" &&
+                    selected.depth_file &&
+                    confirmed &&
+                    confirmed.depth === true &&
+                    confirmed.file === selected.file &&
+                    confirmed.url,
+            );
+            depthSeqRef.current += 1;
+            setDepthChoice(restore);
+            setDepthInfo(restore ? { file: selected.file, url: confirmed.url } : null);
+            setDepthLoading(false);
+            setNotice("");
+            // selected.file only: confirmed metadata changes after "确认使用" must not reset the checkbox.
+        }, [selected?.file]);
 
         const data = loadState.data;
         const entries = data?.entries || [];
@@ -462,10 +521,40 @@ export default function (runtime) {
             });
         };
 
+        const depthPreviewUrl = selected && depthChoice && depthInfo && depthInfo.file === selected.file ? depthInfo.url : "";
+
+        const toggleDepth = async (checked) => {
+            if (!selected) return;
+            const file = selected.file;
+            const seq = (depthSeqRef.current += 1);
+            setDepthChoice(checked);
+            if (!checked) {
+                setDepthLoading(false);
+                setDepthInfo(null);
+                setNotice("");
+                return;
+            }
+            setDepthLoading(true);
+            setNotice(T.depthLoading);
+            try {
+                const info = await fetchPoseDepth(file);
+                if (depthSeqRef.current !== seq) return;
+                setDepthInfo(info);
+                setNotice(T.depthReady);
+            } catch (error) {
+                if (depthSeqRef.current !== seq) return;
+                setDepthChoice(false);
+                setDepthInfo(null);
+                setNotice(`${T.depthFailed}${String(error?.message || error)}`);
+            } finally {
+                if (depthSeqRef.current === seq) setDepthLoading(false);
+            }
+        };
+
         const addToCanvas = useCallback(
-            (entry) => {
+            (entry, imageUrl, isDepth) => {
                 if (!entry) return;
-                const url = assetUrl(entry.file);
+                const url = imageUrl || assetUrl(entry.file);
                 const ratio = entryRatio(entry);
                 let width = entry.collection === "portrait" ? 300 : 320;
                 let height = Math.round(width / ratio);
@@ -502,7 +591,7 @@ export default function (runtime) {
                         type: "add_node",
                         id,
                         nodeType: "image",
-                        title: entryTitle(entry, lang).slice(0, 60),
+                        title: `${entryTitle(entry, lang).slice(0, 60)}${isDepth ? T.depthTag : ""}`,
                         position: { x, y },
                         width,
                         height,
@@ -515,16 +604,18 @@ export default function (runtime) {
         );
 
         const useEntry = useCallback(
-            (entry) => {
+            (entry, imageUrl, isDepth) => {
                 if (!entry) return;
+                const title = entryTitle(entry, lang).slice(0, 160);
                 ctx.updateMetadata({
                     selectedImage: {
                         kind: "image",
-                        url: assetUrl(entry.file),
-                        name: entryTitle(entry, lang).slice(0, 160),
+                        url: imageUrl || assetUrl(entry.file),
+                        name: `${title}${isDepth ? T.depthTag : ""}`,
                         file: entry.file,
                         collection: entry.collection || "",
                         source: "poseatlas",
+                        ...(isDepth ? { depth: true } : {}),
                     },
                 });
                 setNotice(T.used);
@@ -532,12 +623,13 @@ export default function (runtime) {
             [ctx, lang, T],
         );
 
-        const downloadEntry = (entry) => {
+        const downloadEntry = (entry, imageUrl, isDepth) => {
             if (!entry) return;
-            const url = assetUrl(entry.file);
+            const url = imageUrl || assetUrl(entry.file);
             const anchor = document.createElement("a");
             anchor.href = url;
-            anchor.download = String(entry.file || "poseatlas").split("/").pop() || "poseatlas-image";
+            anchor.download =
+                String((isDepth && entry.depth_file) || entry.file || "poseatlas").split("/").pop() || "poseatlas-image";
             anchor.style.display = "none";
             document.body.appendChild(anchor);
             anchor.click();
@@ -871,9 +963,10 @@ export default function (runtime) {
                       },
                   },
                   h("img", {
-                      src: assetUrl(selected.thumb),
+                      src: depthPreviewUrl || assetUrl(selected.thumb),
                       alt: "",
                       draggable: false,
+                      "data-poseatlas-preview": depthPreviewUrl ? "depth" : "lineart",
                       style: { width: 48, height: 64, objectFit: "contain", borderRadius: 4, background: theme.node.panel, flex: "none" },
                   }),
                   h(
@@ -885,19 +978,60 @@ export default function (runtime) {
                           { style: { fontSize: 10, color: theme.node.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } },
                           `${selected.label || ""}`,
                       ),
+                      selected.collection === "pose" && selected.depth_file
+                          ? h(
+                                "label",
+                                {
+                                    title: T.depthHint,
+                                    style: { display: "flex", alignItems: "center", gap: 4, fontSize: 10, color: theme.node.muted, cursor: "pointer", whiteSpace: "nowrap" },
+                                },
+                                h("input", {
+                                    type: "checkbox",
+                                    checked: depthChoice,
+                                    disabled: depthLoading,
+                                    "data-poseatlas-depth-toggle": "true",
+                                    onChange: (event) => {
+                                        void toggleDepth(event.target.checked);
+                                    },
+                                    style: { margin: 0 },
+                                }),
+                                depthLoading ? T.depthLoading : T.useDepth,
+                            )
+                          : null,
                   ),
                   h(
                       "button",
                       {
                           type: "button",
                           "data-poseatlas-action": "use",
-                          style: buttonStyle(theme, true),
-                          onClick: () => useEntry(selected),
+                          disabled: depthLoading,
+                          style: { ...buttonStyle(theme, true), opacity: depthLoading ? 0.55 : 1 },
+                          onClick: () => useEntry(selected, depthPreviewUrl || assetUrl(selected.file), Boolean(depthPreviewUrl)),
                       },
                       confirmed?.file === selected.file ? T.inUse : T.useImage,
                   ),
-                  h("button", { type: "button", "data-poseatlas-action": "add", style: buttonStyle(theme), onClick: () => addToCanvas(selected) }, T.addToCanvas),
-                  h("button", { type: "button", "data-poseatlas-action": "download", style: buttonStyle(theme), onClick: () => downloadEntry(selected) }, T.download),
+                  h(
+                      "button",
+                      {
+                          type: "button",
+                          "data-poseatlas-action": "add",
+                          disabled: depthLoading,
+                          style: { ...buttonStyle(theme), opacity: depthLoading ? 0.55 : 1 },
+                          onClick: () => addToCanvas(selected, depthPreviewUrl || assetUrl(selected.file), Boolean(depthPreviewUrl)),
+                      },
+                      T.addToCanvas,
+                  ),
+                  h(
+                      "button",
+                      {
+                          type: "button",
+                          "data-poseatlas-action": "download",
+                          disabled: depthLoading,
+                          style: { ...buttonStyle(theme), opacity: depthLoading ? 0.55 : 1 },
+                          onClick: () => downloadEntry(selected, depthPreviewUrl || assetUrl(selected.file), Boolean(depthPreviewUrl)),
+                      },
+                      T.download,
+                  ),
                   h("button", { type: "button", "data-poseatlas-action": "copy", style: buttonStyle(theme), onClick: () => copyEntryName(selected) }, T.copyName),
                   h(
                       "button",
@@ -964,8 +1098,8 @@ export default function (runtime) {
     return {
         id: "poseatlas",
         name: "PoseAtlas 图库",
-        version: "1.1.0",
-        description: "姿势 / 服饰 / 肖像三图鉴；确认使用后图库节点可直接作为图片输入给连到的节点，也可加入画布成为图片节点。素材来自 RuiC-PoseAtlas / ComfyUI-PoseAtlas（© giaaibusi）。",
+        version: "1.2.0",
+        description: "姿势 / 服饰 / 肖像三图鉴；确认使用后图库节点可直接作为图片输入给连到的节点，也可加入画布成为图片节点。姿势可选择按需拉取深度图并缓存到本机。素材来自 RuiC-PoseAtlas / ComfyUI-PoseAtlas（© giaaibusi）。",
         defaultEnabled: true,
         nodes: [
             {

@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 
 import { installBundledNodes } from "./bootstrap-nodes.mjs";
 import { createSmbGallery } from "./smb-gallery.js";
+import { createPoseAtlasDepth } from "./pose-atlas-depth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -1253,6 +1254,16 @@ function createCanvasServer(cfg) {
     }
     return smbGallery;
   };
+  let poseAtlasDepth = null;
+  const getPoseAtlasDepth = () => {
+    if (!poseAtlasDepth) {
+      poseAtlasDepth = createPoseAtlasDepth({
+        dataRoot: path.join(ROOT, "infinite-canvas", "pose-atlas-data"),
+        log: (message) => log(message, "WARN"),
+      });
+    }
+    return poseAtlasDepth;
+  };
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -1295,6 +1306,12 @@ function createCanvasServer(cfg) {
           return;
         }
         await sendFile(req, res, target, 200, "public, max-age=86400");
+        return;
+      }
+
+      // PoseAtlas 深度图：只按用户选中的那一张从源站取回并缓存到本地，不提供批量下载。
+      if (pathname.startsWith("/plugins/pose-atlas-depth/")) {
+        await getPoseAtlasDepth().handle(req, res);
         return;
       }
 
