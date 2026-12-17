@@ -1258,6 +1258,19 @@ function createCanvasServer(cfg) {
         return;
       }
 
+      // PoseAtlas 图库素材只放这一处（项目内），不走 dist，重新 build 前端不会影响它。
+      if (pathname.startsWith("/plugins/pose-atlas-assets/")) {
+        const assetsRoot = path.resolve(ROOT, "infinite-canvas", "pose-atlas-data");
+        const target = path.resolve(assetsRoot, pathname.slice("/plugins/pose-atlas-assets/".length));
+        if (!target.startsWith(assetsRoot + path.sep)) {
+          res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+          res.end("403 Forbidden");
+          return;
+        }
+        await sendFile(req, res, target, 200, "public, max-age=86400");
+        return;
+      }
+
       const relative = pathname.replace(/^[/\\]+/, "");
       const target = path.resolve(distDir, relative);
       const insideDist = target === distDir || target.startsWith(distDir + path.sep);

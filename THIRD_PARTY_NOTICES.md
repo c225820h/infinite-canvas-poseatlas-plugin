@@ -104,6 +104,11 @@
 - **提灯水母娘**（`lantern-guard-idle.png` / `lantern-guard-raise.png`）— 项目方使用 ImageGen 生成的原创角色，用于付费皮肤「蓝色大肥鱼」（保留原皮肤 ID 与激活码）；台词「我将守护你的进程」。
 - **天使娘**（`angel-girl-idle.webp` / `angel-girl-write.webp`）— 项目方使用 ImageGen 生成的原创角色，用于免费皮肤；台词「圣光与你同在」。
 
+## PoseAtlas 画布插件（本地可选，不分发图片）
+
+- **插件代码**（`infinite-canvas/web/public/plugins/pose-atlas.js`、`tools/install-pose-atlas.mjs`）— 本项目 MIT；图鉴索引与界面参考 [ComfyUI-PoseAtlas](https://github.com/mugicha-AI/ComfyUI-PoseAtlas)（MIT）与 [RuiC-PoseAtlas](https://github.com/HRuiCcc/RuiC-PoseAtlas)（MIT，代码部分）。
+- **图集图片、原始数据与名称**（姿势 1,439 / 服饰 1,407 / 肖像 1,499）— 版权归原作者 ギア（@giaaibusi）等所有，不在本仓库分发。使用者需自行把图集放到本地 `infinite-canvas/pose-atlas-data/`，插件只读这一处，与 ComfyUI-PoseAtlas 的安装目录无关。原作者允许用于创作（含商用、编辑、参考），但禁止再分发、转载、转售图片数据本身；深度图源站禁止批量抓取，本插件不批量下载。人像原站按 CC0 1.0 发布，仍建议仅作本地参考。
+
 ## 商标
 
 ComfyUI、MiniMax、Qwen、MOSS、SeedVR2 等名称和标识归各自所有者。本仓库仅在说明兼容性/技术来源时使用这些名称，不表示背书或隶属关系。

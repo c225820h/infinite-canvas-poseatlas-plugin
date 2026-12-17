@@ -48,6 +48,9 @@ docs/RELEASE-HISTORY.md
 # local release artifacts
 /patches/
 
+# PoseAtlas gallery assets (images are copyrighted, not redistributed with the repo)
+infinite-canvas/pose-atlas-data/
+
 # bundled model files: shipped inside the distribution package, too large for git
 comfyui-gateway/resources/bundled/
 comfyui-gateway/resources/loras/*.safetensors
