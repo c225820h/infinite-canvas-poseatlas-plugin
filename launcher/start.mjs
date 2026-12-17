@@ -27,6 +27,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 import { installBundledNodes } from "./bootstrap-nodes.mjs";
+import { createSmbGallery } from "./smb-gallery.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -1062,6 +1063,9 @@ const MIME = {
   ".gif": "image/gif",
   ".webp": "image/webp",
   ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".tif": "image/tiff",
+  ".tiff": "image/tiff",
   ".ico": "image/x-icon",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
@@ -1223,11 +1227,34 @@ export function runtimeGatewayForRequest(cfg, hostHeader = "") {
   return { host: "127.0.0.1", url: `${new URL(cfg.gatewayUrl).origin}/v1` };
 }
 
+function resolveSmbThumbnailPython(cfg) {
+  const explicit = String(process.env.SMB_GALLERY_PYTHON || "").trim();
+  if (explicit) return explicit;
+  try {
+    if (cfg.comfyDir) return comfyInstallInfo(cfg.comfyDir)?.pythonExe || "";
+  } catch {
+    // 找不到可直接启动的 Python 时，缩略图回退到原图。
+  }
+  return "";
+}
+
 function createCanvasServer(cfg) {
   const distDir = path.resolve(cfg.canvasDist);
   const indexPath = path.join(distDir, "index.html");
+  let smbGallery = null;
+  const getSmbGallery = () => {
+    if (!smbGallery) {
+      smbGallery = createSmbGallery({
+        cacheDir: path.join(ROOT, "infinite-canvas", "smb-gallery-cache"),
+        workerScript: path.join(ROOT, "tools", "smb-gallery-thumbs.py"),
+        pythonExe: resolveSmbThumbnailPython(cfg),
+        log: (message) => log(message, "WARN"),
+      });
+    }
+    return smbGallery;
+  };
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       if (req.method !== "GET" && req.method !== "HEAD") {
         res.writeHead(405, { "content-type": "text/plain; charset=utf-8", allow: "GET, HEAD" });
@@ -1268,6 +1295,12 @@ function createCanvasServer(cfg) {
           return;
         }
         await sendFile(req, res, target, 200, "public, max-age=86400");
+        return;
+      }
+
+      // SMB 图库接口：只读访问 Windows 已连接的网络共享，缩略图缓存到本机。
+      if (pathname.startsWith("/plugins/smb-gallery/")) {
+        await getSmbGallery().handle(req, res);
         return;
       }
 
@@ -1316,6 +1349,8 @@ function createCanvasServer(cfg) {
       res.end("500 Internal Server Error");
     }
   });
+  server.on("close", () => smbGallery?.shutdown());
+  return server;
 }
 
 /* --------------------------------------------------------------- 浏览器 */

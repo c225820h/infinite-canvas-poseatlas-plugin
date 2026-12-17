@@ -51,6 +51,9 @@ docs/RELEASE-HISTORY.md
 # PoseAtlas gallery assets (images are copyrighted, not redistributed with the repo)
 infinite-canvas/pose-atlas-data/
 
+# SMB 图库缩略图缓存（本机生成，不随仓库分发）
+infinite-canvas/smb-gallery-cache/
+
 # bundled model files: shipped inside the distribution package, too large for git
 comfyui-gateway/resources/bundled/
 comfyui-gateway/resources/loras/*.safetensors

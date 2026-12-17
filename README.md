@@ -13,6 +13,7 @@
 - 放大：ESRGAN 快速放大、SeedVR2 图片超分、SeedVR2 视频超分（1.5×/2×，保留原音频）。
 - 本地插件卡：LoRA 强度卡、ComfyUI 参数卡、画布修复助手卡；提示词优化（H3 结构化 / 生图单段描述）。
 - PoseAtlas 图库（可选插件）：姿势 / 服饰 / 肖像三图鉴，中英日搜索筛选，点选图片一键加入画布成为图片节点；素材单独存放在项目内，不随仓库分发，详见下方「PoseAtlas 图库插件」。
+- SMB 图库（可选插件）：首次连接填 Windows 共享路径（UNC 或映射盘），浏览子文件夹和缩略图，点选 / 双击把 SMB 原图加入画布，详见下方「SMB 图库插件」。
 - 画布修复助手（Agent）：完整包内置，按需唤起；可用自己的云端文本 API 在本机定位并修复画布源码，用户确认后自动构建部署；3 分钟无提问自动休眠。应用内小补丁不含 Agent 工作区，卡片会提示下载完整包。
 - 本地反推 / 本地提示词：Qwen3.5-9B（GGUF + 视觉投影）和 Florence-2 PromptGen v2.0 可在「设置 → 添加工作流」按需安装；不装也能用云端反推。
 - 系统面板：显存/内存/GPU/ComfyUI 状态、清理显存、一键重启 ComfyUI。
@@ -103,11 +104,22 @@ v0.23.1 完整包内置「画布修复助手」卡片。它不是只读问答：
 - 如果应用更新覆盖了 `web/dist/plugins`、插件列表里不再有它，重新登记一次插件（素材不用动）：
 
   ```bat
-  node tools\install-pose-atlas.mjs
+  node tools\install-canvas-plugins.mjs
   ```
 
   之后刷新画布（Ctrl+F5）。
 - 版权：图片与原始数据归原作者（ギア @giaaibusi 等），仅可作创作参考，禁止再分发。详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+### SMB 图库插件（可选）
+
+画布本地插件 `smb-gallery.js` 提供「SMB 图库」节点（创建菜单里搜索 SMB），读取这台 Windows 电脑已经连好的 SMB 共享：
+
+- 首次打开节点显示「连接 Windows 共享」，填共享路径（UNC，如 `\\192.168.3.100\share\图片`；或映射盘，如 `Z:\input`）后点「连接」。不单独保存 SMB 账号密码，凭据沿用当前 Windows 登录；Windows 资源管理器能直接打开的共享，这里一般也能读。
+- 路径保存在节点 metadata 里（跟随画布项目），插件本地也记住上次路径，新建节点会自动带出。连接失败会显示具体原因（路径不存在、没有读取权限、只允许网络共享等）。
+- 网格显示缩略图：启动器用 ComfyUI 自带的 Python + Pillow 生成缩略图，并缓存到 `infinite-canvas/smb-gallery-cache/`（已 gitignore），不写回共享。找不到可用的 Python / Pillow 时自动改用原图显示，功能不受影响。
+- 支持子文件夹导航、按文件名搜索、加载更多；点缩略图选择后点「加入画布」，或直接双击缩略图，会在节点右侧生成图片节点。加入时由启动器读取 SMB 原图，之后可以连到生成节点当参考图。
+- 只读网络共享，本地磁盘路径会被拒绝。接口在启动器的 `/plugins/smb-gallery/api/*`；和画布本身一样，只应对可信局域网开放（`allowLan` 打开时局域网客户端也能访问）。
+- 应用更新覆盖插件列表后，重新执行 `node tools\install-canvas-plugins.mjs` 并重启启动器（SMB 接口由启动器提供）。如果自动找不到缩略图用的 Python，可用环境变量 `SMB_GALLERY_PYTHON` 指定带 Pillow 的 Python。
 
 ### 局域网 / 多机访问（可选）
 
