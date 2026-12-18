@@ -1239,6 +1239,21 @@ function resolveSmbThumbnailPython(cfg) {
   return "";
 }
 
+function resolveSmbFfmpeg(cfg) {
+  const explicit = String(process.env.SMB_GALLERY_FFMPEG || "").trim();
+  if (explicit && isFile(explicit)) return explicit;
+  const binary = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+  const candidates = [];
+  if (cfg.comfyDir) {
+    candidates.push(path.join(cfg.comfyDir, "ffmpeg", "bin", binary));
+    candidates.push(path.join(path.dirname(cfg.comfyDir), "ffmpeg", "bin", binary));
+  }
+  for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
+    if (dir) candidates.push(path.join(dir, binary));
+  }
+  return candidates.find((candidate) => isFile(candidate)) || "";
+}
+
 function createCanvasServer(cfg) {
   const distDir = path.resolve(cfg.canvasDist);
   const indexPath = path.join(distDir, "index.html");
@@ -1249,6 +1264,7 @@ function createCanvasServer(cfg) {
         cacheDir: path.join(ROOT, "infinite-canvas", "smb-gallery-cache"),
         workerScript: path.join(ROOT, "tools", "smb-gallery-thumbs.py"),
         pythonExe: resolveSmbThumbnailPython(cfg),
+        ffmpegExe: resolveSmbFfmpeg(cfg),
         log: (message) => log(message, "WARN"),
       });
     }

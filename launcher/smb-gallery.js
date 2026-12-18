@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 
 const PREFIX = "/plugins/smb-gallery/";
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".avif"]);
+const VIDEO_EXTENSIONS = new Set([".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".ogv"]);
 const MIME_BY_EXTENSION = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -18,6 +19,13 @@ const MIME_BY_EXTENSION = {
   ".tif": "image/tiff",
   ".tiff": "image/tiff",
   ".avif": "image/avif",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".ogv": "video/ogg",
 };
 const DEFAULT_LIMIT = 48;
 const MAX_LIMIT = 200;
@@ -75,7 +83,7 @@ function mapFsError(error, target) {
     case "ENOTDIR":
       return new GalleryError(400, "这个路径不是文件夹");
     case "EISDIR":
-      return new GalleryError(400, "这个路径是文件夹，不是图片");
+      return new GalleryError(400, "这个路径是文件夹，不是文件");
     default:
       return new GalleryError(500, `读取共享失败：${error?.message || error}`);
   }
@@ -100,6 +108,10 @@ function isImageName(name) {
   return IMAGE_EXTENSIONS.has(path.win32.extname(String(name || "")).toLowerCase());
 }
 
+function isVideoName(name) {
+  return VIDEO_EXTENSIONS.has(path.win32.extname(String(name || "")).toLowerCase());
+}
+
 function parseInteger(value, fallback, min, max) {
   const parsed = Number.parseInt(String(value ?? ""), 10);
   if (!Number.isFinite(parsed)) return fallback;
@@ -108,6 +120,10 @@ function parseInteger(value, fallback, min, max) {
 
 function imageUrl(filePath) {
   return `${PREFIX}api/image?path=${encodeURIComponent(filePath)}`;
+}
+
+function videoUrl(filePath) {
+  return `${PREFIX}api/video?path=${encodeURIComponent(filePath)}`;
 }
 
 function thumbUrl(filePath, width = THUMB_WIDTH) {
@@ -143,6 +159,63 @@ function pipeFile(req, res, filePath, mimeType, size, cacheControl) {
   stream.pipe(res);
 }
 
+function parseByteRange(header, size) {
+  const raw = String(header || "").trim();
+  if (!raw) return null;
+  if (!raw.startsWith("bytes=")) return { invalid: true };
+  const spec = raw.slice(6).trim();
+  if (!spec || spec.includes(",")) return { invalid: true };
+  const match = /^(\d*)-(\d*)$/.exec(spec);
+  if (!match || (match[1] === "" && match[2] === "")) return { invalid: true };
+  let start;
+  let end;
+  if (match[1] === "") {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { invalid: true };
+    start = Math.max(size - suffix, 0);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] === "" ? size - 1 : Number(match[2]);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return { invalid: true };
+  }
+  if (start < 0 || end < start || start >= size) return { invalid: true };
+  if (end >= size) end = size - 1;
+  return { start, end };
+}
+
+// 浏览器播放大视频会先发 Range 请求；手写 206，避免每次从 SMB 读整个文件。
+function pipeVideoFile(req, res, filePath, mimeType, size) {
+  const range = parseByteRange(req.headers.range, size);
+  if (range?.invalid) {
+    res.writeHead(416, {
+      "content-range": `bytes */${size}`,
+      "accept-ranges": "bytes",
+    });
+    res.end();
+    return;
+  }
+  const start = range ? range.start : 0;
+  const end = range ? range.end : Math.max(size - 1, 0);
+  const length = size > 0 ? end - start + 1 : 0;
+  const headers = {
+    "content-type": mimeType,
+    "content-length": length,
+    "accept-ranges": "bytes",
+    "cache-control": "no-cache",
+  };
+  if (range) headers["content-range"] = `bytes ${start}-${end}/${size}`;
+  res.writeHead(range ? 206 : 200, headers);
+  if (req.method === "HEAD" || size === 0) {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(filePath, { start, end });
+  stream.on("error", () => res.destroy());
+  res.on("close", () => stream.destroy());
+  stream.pipe(res);
+}
+
 async function mapWithConcurrency(items, concurrency, worker) {
   const results = new Array(items.length);
   let next = 0;
@@ -157,7 +230,7 @@ async function mapWithConcurrency(items, concurrency, worker) {
   return results;
 }
 
-function createThumbnailWorker({ pythonExe, workerScript, log }) {
+function createThumbnailWorker({ pythonExe, workerScript, ffmpegExe, log }) {
   let child = null;
   let nextId = 1;
   let unavailableReason = "";
@@ -185,7 +258,11 @@ function createThumbnailWorker({ pythonExe, workerScript, log }) {
     const spawned = spawn(pythonExe, ["-u", workerScript], {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
-      env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+      env: {
+        ...process.env,
+        PYTHONIOENCODING: "utf-8",
+        ...(ffmpegExe ? { SMB_GALLERY_FFMPEG: ffmpegExe } : {}),
+      },
     });
     child = spawned;
     spawned.stdout.setEncoding("utf8");
@@ -230,7 +307,7 @@ function createThumbnailWorker({ pythonExe, workerScript, log }) {
     return spawned;
   }
 
-  function generate({ source, out, size }) {
+  function generate({ source, out, size, kind = "image" }) {
     return new Promise((resolve, reject) => {
       let worker;
       try {
@@ -247,7 +324,7 @@ function createThumbnailWorker({ pythonExe, workerScript, log }) {
       }, THUMB_GENERATION_TIMEOUT_MS);
       pending.set(id, { resolve, reject, timer });
       try {
-        worker.stdin.write(`${JSON.stringify({ id, path: source, out, size })}\n`);
+        worker.stdin.write(`${JSON.stringify({ id, path: source, out, size, kind })}\n`);
       } catch (error) {
         pending.delete(id);
         clearTimeout(timer);
@@ -277,10 +354,10 @@ function createThumbnailWorker({ pythonExe, workerScript, log }) {
   return { generate, shutdown };
 }
 
-export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", log = () => {} }) {
+export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", ffmpegExe = "", log = () => {} }) {
   const thumbsDir = path.join(cacheDir, "thumbs");
   fs.mkdirSync(thumbsDir, { recursive: true });
-  const worker = createThumbnailWorker({ pythonExe, workerScript, log });
+  const worker = createThumbnailWorker({ pythonExe, workerScript, ffmpegExe, log });
   const pendingThumbs = new Map();
 
   async function handleList(req, res, url) {
@@ -288,6 +365,9 @@ export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", log =
     const offset = parseInteger(url.searchParams.get("offset"), 0, 0, 1000000);
     const limit = parseInteger(url.searchParams.get("limit"), DEFAULT_LIMIT, 1, MAX_LIMIT);
     const needle = String(url.searchParams.get("q") || "").trim().toLowerCase().slice(0, 200);
+    // 旧版画布插件不传 kind，默认只返回图片，保持兼容；新版可传 image / video / all。
+    const kindParam = String(url.searchParams.get("kind") || "image").toLowerCase();
+    const kind = kindParam === "video" ? "video" : kindParam === "all" || kindParam === "media" ? "all" : "image";
 
     let stats;
     try {
@@ -309,31 +389,42 @@ export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", log =
 
     const folderNames = [];
     const imageNames = [];
+    const videoNames = [];
     for (const entry of dirents) {
       if (entry.name.startsWith(".")) continue;
       if (entry.isDirectory()) {
         folderNames.push(entry.name);
-      } else if (entry.isFile() && isImageName(entry.name)) {
-        if (!needle || entry.name.toLowerCase().includes(needle)) imageNames.push(entry.name);
+        continue;
       }
+      if (!entry.isFile()) continue;
+      if (needle && !entry.name.toLowerCase().includes(needle)) continue;
+      if (isImageName(entry.name)) imageNames.push(entry.name);
+      else if (isVideoName(entry.name)) videoNames.push(entry.name);
     }
     folderNames.sort(collator.compare);
     imageNames.sort(collator.compare);
+    videoNames.sort(collator.compare);
+    const counts = { image: imageNames.length, video: videoNames.length };
+    const listedNames =
+      kind === "video" ? videoNames : kind === "image" ? imageNames : [...imageNames, ...videoNames].sort(collator.compare);
 
     const shownFolders = folderNames.slice(0, MAX_FOLDERS);
-    const pageNames = imageNames.slice(offset, offset + limit);
-    const images = (
+    const pageNames = listedNames.slice(offset, offset + limit);
+    const items = (
       await mapWithConcurrency(pageNames, 12, async (name) => {
         const filePath = path.win32.join(target.normalized, name);
+        const itemKind = isVideoName(name) ? "video" : "image";
         try {
           const info = await fsp.stat(filePath);
           if (!info.isFile()) return null;
           return {
+            kind: itemKind,
             name,
             path: filePath,
             size: info.size,
             mtimeMs: info.mtimeMs,
-            url: imageUrl(filePath),
+            mimeType: mimeTypeFor(filePath),
+            url: itemKind === "video" ? videoUrl(filePath) : imageUrl(filePath),
             thumb: thumbUrl(filePath),
           };
         } catch {
@@ -341,6 +432,8 @@ export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", log =
         }
       })
     ).filter(Boolean);
+    const pageImages = items.filter((item) => item.kind === "image");
+    const pageVideos = items.filter((item) => item.kind === "video");
 
     writeJson(res, 200, {
       ok: true,
@@ -349,11 +442,17 @@ export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", log =
       parent: parentOfWindowsPath(target.normalized),
       folders: shownFolders.map((name) => ({ name, path: path.win32.join(target.normalized, name) })),
       foldersTruncated: folderNames.length > MAX_FOLDERS,
-      images,
-      total: imageNames.length,
+      kind,
+      items,
+      images: pageImages,
+      videos: pageVideos,
+      total: listedNames.length,
+      totalImages: counts.image,
+      totalVideos: counts.video,
+      counts,
       offset,
       limit,
-      hasMore: offset + limit < imageNames.length,
+      hasMore: offset + limit < listedNames.length,
       query: needle,
     });
   }
@@ -371,21 +470,36 @@ export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", log =
     pipeFile(req, res, target.normalized, mimeTypeFor(target.normalized), stats.size, "no-cache");
   }
 
-  async function handleThumb(req, res, url) {
+  async function handleVideo(req, res, url) {
     const target = await resolveShareTarget(url.searchParams.get("path"));
-    if (!isImageName(target.normalized)) throw new GalleryError(400, "只能读取图片文件");
+    if (!isVideoName(target.normalized)) throw new GalleryError(400, "只能读取视频文件");
     let stats;
     try {
       stats = await fsp.stat(target.normalized);
     } catch (error) {
       throw mapFsError(error, target.normalized);
     }
-    if (!stats.isFile()) throw new GalleryError(400, "这个路径不是图片文件");
+    if (!stats.isFile()) throw new GalleryError(400, "这个路径不是视频文件");
+    pipeVideoFile(req, res, target.normalized, mimeTypeFor(target.normalized), stats.size);
+  }
+
+  async function handleThumb(req, res, url) {
+    const target = await resolveShareTarget(url.searchParams.get("path"));
+    const isVideo = isVideoName(target.normalized);
+    if (!isImageName(target.normalized) && !isVideo) throw new GalleryError(400, "只能读取图片或视频文件");
+    let stats;
+    try {
+      stats = await fsp.stat(target.normalized);
+    } catch (error) {
+      throw mapFsError(error, target.normalized);
+    }
+    if (!stats.isFile()) throw new GalleryError(400, "这个路径不是文件");
     const width = parseInteger(url.searchParams.get("w"), THUMB_WIDTH, 96, 512);
-    const key = crypto
-      .createHash("sha1")
-      .update(`${target.realPath.toLowerCase()}|${stats.size}|${Math.trunc(stats.mtimeMs)}|${width}`)
-      .digest("hex");
+    // 图片沿用旧缓存键，避免升级后把已有缩略图缓存全部作废。
+    const keyInput = isVideo
+      ? `video|${target.realPath.toLowerCase()}|${stats.size}|${Math.trunc(stats.mtimeMs)}|${width}`
+      : `${target.realPath.toLowerCase()}|${stats.size}|${Math.trunc(stats.mtimeMs)}|${width}`;
+    const key = crypto.createHash("sha1").update(keyInput).digest("hex");
     const outPath = path.join(thumbsDir, `${key}.jpg`);
 
     let cached = false;
@@ -398,7 +512,7 @@ export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", log =
     if (!cached) {
       let job = pendingThumbs.get(key);
       if (!job) {
-        job = worker.generate({ source: target.normalized, out: outPath, size: width });
+        job = worker.generate({ source: target.normalized, out: outPath, size: width, kind: isVideo ? "video" : "image" });
         pendingThumbs.set(key, job);
         job
           .catch(() => {})
@@ -437,6 +551,7 @@ export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", log =
       const route = url.pathname.slice(PREFIX.length);
       if (route === "api/list") await handleList(req, res, url);
       else if (route === "api/image") await handleImage(req, res, url);
+      else if (route === "api/video") await handleVideo(req, res, url);
       else if (route === "api/thumb") await handleThumb(req, res, url);
       else writeJson(res, 404, { ok: false, error: "未知接口" });
       return true;
@@ -452,4 +567,4 @@ export function createSmbGallery({ cacheDir, workerScript, pythonExe = "", log =
   return { handle, shutdown: () => worker.shutdown() };
 }
 
-export const smbGalleryInternals = { normalizeSharePath, parentOfWindowsPath, isImageName };
+export const smbGalleryInternals = { normalizeSharePath, parentOfWindowsPath, isImageName, isVideoName, parseByteRange };

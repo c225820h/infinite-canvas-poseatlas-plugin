@@ -1,4 +1,4 @@
-// SMB 图库插件：浏览 Windows 已连接的 SMB 共享（UNC 或映射盘），确认使用后可直接作为图片输入给连到的节点，也可加入画布成为图片节点。
+// SMB 图库插件：浏览 Windows 已连接的 SMB 共享（UNC 或映射盘），支持图片和视频；确认使用后可直接作为图片/视频输入给连到的节点，也可加入画布成为对应媒体节点。
 // 浏览器不直连 SMB；由启动器的 /plugins/smb-gallery/ 接口只读读取，缩略图由启动器缓存到本机。
 export default function (runtime) {
     const { React } = runtime;
@@ -10,16 +10,19 @@ export default function (runtime) {
     const PAGE_SIZE = 48;
     const LAST_PATH_KEY = "lastPath";
 
-    // 图库节点本身作为上游资源：确认使用后，连到的生成节点/提示词桥可直接读取这张图。
-    const selectedImageResource = (node) => {
-        const selected = node?.metadata?.selectedImage;
-        return selected && selected.url ? { kind: "image", url: String(selected.url) } : null;
+    // 图库节点本身作为上游资源：确认使用后，连到的生成节点/提示词桥可直接读取这张图或视频。
+    const selectedMediaResource = (node) => {
+        const image = node?.metadata?.selectedImage;
+        if (image && image.url) return { kind: "image", url: String(image.url) };
+        const video = node?.metadata?.selectedVideo;
+        if (video && video.url) return { kind: "video", url: String(video.url) };
+        return null;
     };
 
     const UI = {
         title: "SMB 图库",
         setupTitle: "连接 Windows 共享",
-        setupHint: "读取这台 Windows 电脑已经连好的 SMB 共享（UNC 或映射盘），不需要在这里输入账号密码。",
+        setupHint: "读取这台 Windows 电脑已经连好的 SMB 共享（UNC 或映射盘），支持图片和视频，不需要在这里输入账号密码。",
         pathLabel: "共享路径",
         pathPlaceholder: "例如 Z:\\图片 或 \\\\192.168.3.100\\share\\图片",
         connect: "连接",
@@ -33,24 +36,30 @@ export default function (runtime) {
         refresh: "刷新",
         change: "更换路径",
         up: "↑ 上一级",
-        searchPlaceholder: "在当前文件夹按文件名搜索",
+        searchPlaceholder: "在当前文件夹按文件名搜索图片或视频",
         addToCanvas: "加入画布",
         useImage: "确认使用",
         inUse: "使用中",
-        used: "已确认，连到的节点会直接读取这张图",
-        adding: "正在读取原图…",
-        download: "下载原图",
+        used: "已确认，连到的节点会直接读取所选文件",
+        adding: "正在读取原文件…",
+        confirming: "正在读取视频信息…",
+        reading: "读取中…",
+        download: "下载原文件",
         close: "关闭",
         added: "已加入画布",
-        emptyFolder: "这个文件夹里没有图片",
-        emptyFolderWithSubfolders: "这个文件夹里没有图片，点上面的文件夹继续",
+        emptyFolder: "这个文件夹里没有图片或视频",
+        emptyFolderWithSubfolders: "这个文件夹里没有图片或视频，点上面的文件夹继续",
         emptySearch: "没有匹配的文件名",
-        hint: "点击缩略图选择，再点「确认使用」直接给连到的节点读取（不新建图片节点）；双击也会确认使用。「加入画布」仍可生成图片节点。",
+        hint: "点击缩略图选择，再点「确认使用」直接给连到的节点读取（不新建节点）；双击也会确认使用。视频可在底部试播；「加入画布」会生成对应的图片或视频节点。",
         errorTitle: "读取失败",
         retry: "重试",
-        notImageFolder: "这里不是图片文件夹",
+        notImageFolder: "这里不是图片/视频文件夹",
         offline: "连接不到画布本机接口，请确认画布由启动器打开，并重启过启动器",
         oldLauncher: "画布启动器没有提供 SMB 图库接口，请重启启动器后再试",
+        kindAll: "全部",
+        kindImage: "图片",
+        kindVideo: "视频",
+        videoHint: "浏览器无法播放的格式，仍可下载，或加入画布后交给工作流处理。",
     };
 
     function listUrl(pathValue, options = {}) {
@@ -58,6 +67,7 @@ export default function (runtime) {
         params.set("path", pathValue);
         params.set("offset", String(options.offset || 0));
         params.set("limit", String(options.limit || PAGE_SIZE));
+        params.set("kind", options.kind || "all");
         if (options.q) params.set("q", options.q);
         return `${API_BASE}/list?${params.toString()}`;
     }
@@ -97,6 +107,37 @@ export default function (runtime) {
             image.onload = () => resolve({ width: image.naturalWidth || 0, height: image.naturalHeight || 0 });
             image.onerror = () => resolve({ width: 0, height: 0 });
             image.src = url;
+        });
+    }
+
+    function measureVideo(url) {
+        return new Promise((resolve) => {
+            const video = document.createElement("video");
+            let settled = false;
+            const timer = window.setTimeout(() => finish({ width: 0, height: 0, durationMs: 0 }), 15000);
+            const finish = (meta) => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(timer);
+                video.removeAttribute("src");
+                try {
+                    video.load();
+                } catch {
+                    // ignore
+                }
+                resolve(meta);
+            };
+            video.preload = "metadata";
+            video.muted = true;
+            video.playsInline = true;
+            video.onloadedmetadata = () =>
+                finish({
+                    width: video.videoWidth || 0,
+                    height: video.videoHeight || 0,
+                    durationMs: Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : 0,
+                });
+            video.onerror = () => finish({ width: 0, height: 0, durationMs: 0 });
+            video.src = url;
         });
     }
 
@@ -239,20 +280,22 @@ export default function (runtime) {
     function Content({ ctx }) {
         const theme = ctx.theme;
         const storedPath = String(ctx.node.metadata?.smbPath || "").trim();
-        const confirmed = ctx.node?.metadata?.selectedImage;
+        const confirmed = ctx.node?.metadata?.selectedImage || ctx.node?.metadata?.selectedVideo;
         const [rootPath, setRootPath] = useState(storedPath);
         const [currentPath, setCurrentPath] = useState(storedPath);
         const [configuring, setConfiguring] = useState(!storedPath);
         const [prefill, setPrefill] = useState(storedPath);
         const [queryInput, setQueryInput] = useState("");
         const [query, setQuery] = useState("");
+        const [kindFilter, setKindFilter] = useState("all");
         const [list, setList] = useState({
             loaded: false,
             loading: Boolean(storedPath),
             loadingMore: false,
             error: "",
-            images: [],
+            items: [],
             folders: [],
+            counts: { image: 0, video: 0 },
             parent: null,
             total: 0,
             hasMore: false,
@@ -260,9 +303,12 @@ export default function (runtime) {
         const [selected, setSelected] = useState(null);
         const [notice, setNotice] = useState("");
         const [adding, setAdding] = useState(false);
+        const [confirming, setConfirming] = useState(false);
         const requestSeq = useRef(0);
         const placedRef = useRef([]);
         const addingRef = useRef(false);
+        const confirmingRef = useRef(false);
+        const videoMetaRef = useRef(new Map());
 
         useEffect(() => {
             if (storedPath) return undefined;
@@ -289,7 +335,16 @@ export default function (runtime) {
             return () => window.clearTimeout(timer);
         }, [notice]);
 
-        const loadPage = useCallback(async (pathValue, queryValue, offset, append) => {
+        const getVideoMeta = useCallback((entry) => {
+            const cached = videoMetaRef.current.get(entry.path);
+            if (cached) return Promise.resolve(cached);
+            return measureVideo(entry.url).then((meta) => {
+                videoMetaRef.current.set(entry.path, meta);
+                return meta;
+            });
+        }, []);
+
+        const loadPage = useCallback(async (pathValue, queryValue, kindValue, offset, append) => {
             const seq = (requestSeq.current += 1);
             if (append) {
                 setList((current) => ({ ...current, loadingMore: true, error: "" }));
@@ -299,23 +354,41 @@ export default function (runtime) {
                     loading: true,
                     loadingMore: false,
                     error: "",
-                    images: [],
+                    items: [],
                     folders: [],
+                    counts: { image: 0, video: 0 },
                     parent: null,
                     total: 0,
                     hasMore: false,
                 });
             }
             try {
-                const payload = await getJson(listUrl(pathValue, { offset, limit: PAGE_SIZE, q: queryValue }));
+                const payload = await getJson(listUrl(pathValue, { offset, limit: PAGE_SIZE, q: queryValue, kind: kindValue }));
                 if (seq !== requestSeq.current) return;
+                const rawItems = Array.isArray(payload.items)
+                    ? payload.items
+                    : (payload.images || []).map((item) => ({ ...item, kind: "image" }));
+                const pageItems = rawItems.filter((item) => kindValue === "all" || (item.kind || "image") === kindValue);
+                const fallbackImageTotal =
+                    Number(payload.totalImages ?? (payload.totalVideos == null ? payload.total : 0)) ||
+                    rawItems.filter((item) => (item.kind || "image") === "image").length;
+                const fallbackVideoTotal =
+                    Number(payload.totalVideos) || rawItems.filter((item) => item.kind === "video").length;
+                const counts =
+                    payload.counts && typeof payload.counts === "object"
+                        ? {
+                              image: Number(payload.counts.image) || 0,
+                              video: Number(payload.counts.video) || 0,
+                          }
+                        : { image: fallbackImageTotal, video: fallbackVideoTotal };
                 setList((current) => ({
                     loaded: true,
                     loading: false,
                     loadingMore: false,
                     error: "",
-                    images: append ? [...current.images, ...(payload.images || [])] : payload.images || [],
+                    items: append ? [...current.items, ...pageItems] : pageItems,
                     folders: payload.folders || [],
+                    counts,
                     parent: payload.parent || null,
                     total: Number(payload.total) || 0,
                     hasMore: Boolean(payload.hasMore),
@@ -334,8 +407,8 @@ export default function (runtime) {
 
         useEffect(() => {
             if (!rootPath || configuring || !currentPath) return;
-            void loadPage(currentPath, query, 0, false);
-        }, [rootPath, configuring, currentPath, query, loadPage]);
+            void loadPage(currentPath, query, kindFilter, 0, false);
+        }, [rootPath, configuring, currentPath, query, kindFilter, loadPage]);
 
         const goTo = useCallback((target) => {
             setCurrentPath(target);
@@ -354,6 +427,7 @@ export default function (runtime) {
                 setPrefill(nextPath);
                 setQueryInput("");
                 setQuery("");
+                setKindFilter("all");
                 setSelected(null);
                 setNotice("");
                 setConfiguring(false);
@@ -365,12 +439,13 @@ export default function (runtime) {
 
         const refresh = () => {
             if (!currentPath) return;
-            void loadPage(currentPath, query, 0, false);
+            videoMetaRef.current.clear();
+            void loadPage(currentPath, query, kindFilter, 0, false);
         };
 
         const loadMore = () => {
             if (!currentPath || list.loadingMore || !list.hasMore) return;
-            void loadPage(currentPath, query, list.images.length, true);
+            void loadPage(currentPath, query, kindFilter, list.items.length, true);
         };
 
         const downloadEntry = (entry) => {
@@ -391,7 +466,8 @@ export default function (runtime) {
                 setAdding(true);
                 setNotice("");
                 try {
-                    const measured = await measureImage(entry.url);
+                    const isVideo = entry.kind === "video";
+                    const measured = isVideo ? await getVideoMeta(entry) : await measureImage(entry.url);
                     let width = 300;
                     let height = 300;
                     if (measured.width > 0 && measured.height > 0) {
@@ -426,16 +502,28 @@ export default function (runtime) {
                     }
                     placedRef.current.push({ x, y, width, height });
                     const id = `smb-gallery-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+                    const metadata = {
+                        content: entry.url,
+                        status: "success",
+                        prompt: "",
+                        bytes: entry.size,
+                        mimeType: entry.mimeType || (isVideo ? "video/mp4" : "image/png"),
+                    };
+                    if (measured.width > 0 && measured.height > 0) {
+                        metadata.naturalWidth = measured.width;
+                        metadata.naturalHeight = measured.height;
+                    }
+                    if (isVideo) metadata.durationMs = measured.durationMs || 0;
                     ctx.applyOps([
                         {
                             type: "add_node",
                             id,
-                            nodeType: "image",
-                            title: entry.name || "SMB 图片",
+                            nodeType: isVideo ? "video" : "image",
+                            title: entry.name || (isVideo ? "SMB 视频" : "SMB 图片"),
                             position: { x, y },
                             width,
                             height,
-                            metadata: { content: entry.url, status: "success", prompt: "" },
+                            metadata,
                         },
                     ]);
                     setNotice(UI.added);
@@ -446,25 +534,56 @@ export default function (runtime) {
                     setAdding(false);
                 }
             },
-            [ctx],
+            [ctx, getVideoMeta],
         );
 
         const useEntry = useCallback(
-            (entry) => {
-                if (!entry) return;
-                ctx.updateMetadata({
-                    selectedImage: {
-                        kind: "image",
+            async (entry) => {
+                if (!entry || confirmingRef.current) return;
+                confirmingRef.current = true;
+                setConfirming(true);
+                setNotice("");
+                try {
+                    const isVideo = entry.kind === "video";
+                    let videoMeta = { width: 0, height: 0, durationMs: 0 };
+                    if (isVideo) {
+                        setNotice(UI.confirming);
+                        videoMeta = await getVideoMeta(entry);
+                    }
+                    const mimeType = entry.mimeType || (isVideo ? "video/mp4" : "image/png");
+                    const selectedMedia = {
+                        kind: isVideo ? "video" : "image",
                         url: entry.url,
-                        name: entry.name || "SMB 图片",
+                        name: entry.name || (isVideo ? "SMB 视频" : "SMB 图片"),
                         path: entry.path || "",
                         source: "smb",
                         bytes: entry.size,
-                    },
-                });
-                setNotice(UI.used);
+                        mimeType,
+                    };
+                    if (isVideo) {
+                        selectedMedia.width = videoMeta.width;
+                        selectedMedia.height = videoMeta.height;
+                        selectedMedia.durationMs = videoMeta.durationMs;
+                    }
+                    ctx.updateMetadata({
+                        ...(isVideo
+                            ? { selectedVideo: selectedMedia, selectedImage: null }
+                            : { selectedImage: selectedMedia, selectedVideo: null }),
+                        // 画布核心读取插件视频资源时会用这两个顶层字段。
+                        mimeType,
+                        durationMs: isVideo ? videoMeta.durationMs : null,
+                        naturalWidth: isVideo ? videoMeta.width : null,
+                        naturalHeight: isVideo ? videoMeta.height : null,
+                    });
+                    setNotice(UI.used);
+                } catch (error) {
+                    setNotice(`确认失败：${String(error?.message || error)}`);
+                } finally {
+                    confirmingRef.current = false;
+                    setConfirming(false);
+                }
             },
-            [ctx],
+            [ctx, getVideoMeta],
         );
 
         if (configuring) {
@@ -567,6 +686,33 @@ export default function (runtime) {
             }),
         );
 
+        const kindLabels = { all: UI.kindAll, image: UI.kindImage, video: UI.kindVideo };
+        const filterRow = h(
+            "div",
+            { style: { display: "flex", alignItems: "center", gap: 6, padding: "0 10px 6px" } },
+            ["all", "image", "video"].map((kind) => {
+                const active = kindFilter === kind;
+                const count = kind === "all" ? list.counts.image + list.counts.video : list.counts[kind] || 0;
+                return h(
+                    "button",
+                    {
+                        key: kind,
+                        type: "button",
+                        "data-smbgallery-filter": kind,
+                        "aria-pressed": active,
+                        onClick: () => {
+                            if (active) return;
+                            setKindFilter(kind);
+                            setSelected(null);
+                            setNotice("");
+                        },
+                        style: { ...buttonStyle(theme, active), padding: "2px 8px", fontSize: 10 },
+                    },
+                    `${kindLabels[kind]} ${count}`,
+                );
+            }),
+        );
+
         const rows = [];
         if (list.folders.length) {
             rows.push(
@@ -600,8 +746,14 @@ export default function (runtime) {
             );
         }
 
-        const totalImages = list.images.length;
-        const emptyError = Boolean(list.error) && totalImages === 0 && list.folders.length === 0;
+        const totalItems = list.items.length;
+        const emptyError = Boolean(list.error) && totalItems === 0 && list.folders.length === 0;
+        const kindLabel = kindFilter === "video" ? UI.kindVideo : kindFilter === "image" ? UI.kindImage : "图片或视频";
+        const emptyText = query
+            ? UI.emptySearch
+            : list.folders.length
+              ? `这个文件夹里没有${kindLabel}，点上面的文件夹继续`
+              : `这个文件夹里没有${kindLabel}`;
         if (!(list.loading && !list.loaded) && !emptyError) {
             rows.push(
                 h(
@@ -618,7 +770,7 @@ export default function (runtime) {
                             color: theme.node.muted,
                         },
                     },
-                    h("span", null, `${totalImages} / ${list.total} 张`),
+                    h("span", null, `${totalItems} / ${list.total} 项`),
                     list.hasMore
                         ? h(
                               "button",
@@ -629,7 +781,7 @@ export default function (runtime) {
                                   style: { ...buttonStyle(theme), padding: "2px 8px", fontSize: 10, opacity: list.loadingMore ? 0.55 : 1 },
                                   onClick: loadMore,
                               },
-                              list.loadingMore ? UI.loadingMore : `${UI.loadMore} (+${Math.min(PAGE_SIZE, list.total - totalImages)})`,
+                              list.loadingMore ? UI.loadingMore : `${UI.loadMore} (+${Math.min(PAGE_SIZE, list.total - totalItems)})`,
                           )
                         : null,
                 ),
@@ -661,27 +813,29 @@ export default function (runtime) {
                             alignContent: "start",
                         },
                     },
-                    totalImages === 0
+                    totalItems === 0
                         ? h(
                               "div",
                               { style: { gridColumn: "1 / -1", padding: "30px 0", textAlign: "center", fontSize: 12, color: theme.node.muted } },
-                              query ? UI.emptySearch : list.folders.length ? UI.emptyFolderWithSubfolders : UI.emptyFolder,
+                              emptyText,
                           )
-                        : list.images.map((entry) => {
+                        : list.items.map((entry) => {
                               const active = selected?.path === entry.path;
+                              const isVideo = entry.kind === "video";
                               return h(
                                   "div",
                                   {
                                       key: entry.path,
                                       "data-smbgallery-card": entry.path,
-                                      title: `${entry.name}\n${entry.path}`,
+                                      "data-smbgallery-kind": entry.kind || "image",
+                                      title: `${isVideo ? "视频：" : ""}${entry.name}\n${entry.path}`,
                                       onClick: () => {
                                           setSelected(entry);
                                           setNotice("");
                                       },
                                       onDoubleClick: (event) => {
                                           event.stopPropagation();
-                                          useEntry(entry);
+                                          void useEntry(entry);
                                       },
                                       style: {
                                           display: "flex",
@@ -704,8 +858,26 @@ export default function (runtime) {
                                               borderRadius: 6,
                                               overflow: "hidden",
                                               background: theme.node.fill,
+                                              position: "relative",
                                           },
                                       },
+                                      isVideo
+                                          ? h(
+                                                "div",
+                                                {
+                                                    style: {
+                                                        position: "absolute",
+                                                        inset: 0,
+                                                        display: "flex",
+                                                        alignItems: "center",
+                                                        justifyContent: "center",
+                                                        fontSize: 26,
+                                                        color: theme.node.muted,
+                                                    },
+                                                },
+                                                "🎬",
+                                            )
+                                          : null,
                                       h("img", {
                                           src: entry.thumb,
                                           alt: "",
@@ -715,13 +887,46 @@ export default function (runtime) {
                                           decoding: "async",
                                           onError: (event) => {
                                               const image = event.currentTarget;
+                                              if (isVideo) {
+                                                  image.style.visibility = "hidden";
+                                                  return;
+                                              }
                                               if (image.dataset.fallback !== "1") {
                                                   image.dataset.fallback = "1";
                                                   image.src = entry.url;
                                               }
                                           },
-                                          style: { width: "100%", height: "100%", objectFit: "contain", display: "block", pointerEvents: "none" },
+                                          style: {
+                                              position: isVideo ? "absolute" : "static",
+                                              inset: isVideo ? 0 : undefined,
+                                              width: "100%",
+                                              height: "100%",
+                                              objectFit: "contain",
+                                              display: "block",
+                                              pointerEvents: "none",
+                                          },
                                       }),
+                                      isVideo
+                                          ? h(
+                                                "div",
+                                                {
+                                                    style: {
+                                                        position: "absolute",
+                                                        left: 6,
+                                                        bottom: 6,
+                                                        padding: "2px 6px",
+                                                        borderRadius: 999,
+                                                        background: "rgba(0,0,0,.65)",
+                                                        color: "#fff",
+                                                        fontSize: 10,
+                                                        fontWeight: 700,
+                                                        lineHeight: 1.3,
+                                                        pointerEvents: "none",
+                                                    },
+                                                },
+                                                `▶ ${UI.kindVideo}`,
+                                            )
+                                          : null,
                                   ),
                                   h(
                                       "div",
@@ -783,22 +988,63 @@ export default function (runtime) {
             body = h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } }, rows);
         }
 
-        const footer = selected
+        const selectedIsVideo = selected?.kind === "video";
+        const footerInfo = selected
             ? h(
                   "div",
-                  {
-                      style: {
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 10,
-                          padding: "8px 10px",
-                          borderTop: `1px solid ${theme.node.stroke}`,
-                          background: theme.node.fill,
-                          borderRadius: "0 0 8px 8px",
-                          minWidth: 0,
-                      },
-                  },
+                  { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3 } },
+                  h("div", { style: { fontSize: 12, fontWeight: 600, color: theme.node.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, selected.name),
+                  h("div", { style: { fontSize: 10, color: theme.node.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, selected.path),
+              )
+            : null;
+        const footerButtons = selected
+            ? [
                   h(
+                      "button",
+                      {
+                          key: "use",
+                          type: "button",
+                          "data-smbgallery-action": "use",
+                          disabled: confirming,
+                          style: { ...buttonStyle(theme, true), opacity: confirming ? 0.55 : 1 },
+                          onClick: () => void useEntry(selected),
+                      },
+                      confirmed?.path === selected.path ? UI.inUse : confirming ? UI.reading : UI.useImage,
+                  ),
+                  h(
+                      "button",
+                      {
+                          key: "add",
+                          type: "button",
+                          "data-smbgallery-action": "add",
+                          disabled: adding,
+                          style: { ...buttonStyle(theme), opacity: adding ? 0.55 : 1 },
+                          onClick: () => void addEntry(selected),
+                      },
+                      adding ? UI.adding : UI.addToCanvas,
+                  ),
+                  h(
+                      "button",
+                      { key: "download", type: "button", "data-smbgallery-action": "download", style: buttonStyle(theme), onClick: () => downloadEntry(selected) },
+                      UI.download,
+                  ),
+                  h(
+                      "button",
+                      {
+                          key: "close",
+                          type: "button",
+                          "data-smbgallery-action": "close",
+                          title: UI.close,
+                          style: { ...buttonStyle(theme), padding: "4px 7px" },
+                          onClick: () => setSelected(null),
+                      },
+                      "×",
+                  ),
+              ]
+            : null;
+        const selectedImagePreview =
+            selected && !selectedIsVideo
+                ? h(
                       "div",
                       { style: { width: 48, height: 48, borderRadius: 4, overflow: "hidden", background: theme.node.panel, flex: "none" } },
                       h("img", {
@@ -814,45 +1060,59 @@ export default function (runtime) {
                           },
                           style: { width: "100%", height: "100%", objectFit: "contain", display: "block" },
                       }),
-                  ),
-                  h(
+                  )
+                : null;
+        const selectedVideoPlayer = selectedIsVideo
+            ? h("video", {
+                  key: selected.path,
+                  src: selected.url,
+                  poster: selected.thumb || undefined,
+                  controls: true,
+                  preload: "metadata",
+                  playsInline: true,
+                  "data-smbgallery-video": "true",
+                  style: { width: "100%", maxHeight: 220, borderRadius: 6, background: "#000", display: "block" },
+              })
+            : null;
+
+        const footer = selected
+            ? selectedIsVideo
+                ? h(
                       "div",
-                      { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3 } },
-                      h("div", { style: { fontSize: 12, fontWeight: 600, color: theme.node.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, selected.name),
-                      h("div", { style: { fontSize: 10, color: theme.node.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, selected.path),
-                  ),
-                  h(
-                      "button",
                       {
-                          type: "button",
-                          "data-smbgallery-action": "use",
-                          style: buttonStyle(theme, true),
-                          onClick: () => useEntry(selected),
+                          style: {
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 8,
+                              padding: "8px 10px",
+                              borderTop: `1px solid ${theme.node.stroke}`,
+                              background: theme.node.fill,
+                              borderRadius: "0 0 8px 8px",
+                              minWidth: 0,
+                          },
                       },
-                      confirmed?.path === selected.path ? UI.inUse : UI.useImage,
-                  ),
-                  h(
-                      "button",
+                      selectedVideoPlayer,
+                      h("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 } }, footerInfo, footerButtons),
+                      h("div", { style: { fontSize: 10, color: theme.node.faint, lineHeight: 1.4 } }, UI.videoHint),
+                  )
+                : h(
+                      "div",
                       {
-                          type: "button",
-                          "data-smbgallery-action": "add",
-                          disabled: adding,
-                          style: { ...buttonStyle(theme), opacity: adding ? 0.55 : 1 },
-                          onClick: () => void addEntry(selected),
+                          style: {
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 10,
+                              padding: "8px 10px",
+                              borderTop: `1px solid ${theme.node.stroke}`,
+                              background: theme.node.fill,
+                              borderRadius: "0 0 8px 8px",
+                              minWidth: 0,
+                          },
                       },
-                      adding ? UI.adding : UI.addToCanvas,
-                  ),
-                  h(
-                      "button",
-                      { type: "button", "data-smbgallery-action": "download", style: buttonStyle(theme), onClick: () => downloadEntry(selected) },
-                      UI.download,
-                  ),
-                  h(
-                      "button",
-                      { type: "button", "data-smbgallery-action": "close", title: UI.close, style: { ...buttonStyle(theme), padding: "4px 7px" }, onClick: () => setSelected(null) },
-                      "×",
-                  ),
-              )
+                      selectedImagePreview,
+                      footerInfo,
+                      footerButtons,
+                  )
             : h(
                   "div",
                   { style: { padding: "7px 10px", borderTop: `1px solid ${theme.node.stroke}`, fontSize: 10, color: theme.node.faint, lineHeight: 1.5 } },
@@ -880,6 +1140,7 @@ export default function (runtime) {
             header,
             pathRow,
             searchRow,
+            filterRow,
             body,
             footer,
         );
@@ -888,8 +1149,8 @@ export default function (runtime) {
     return {
         id: "smb-gallery",
         name: "SMB 图库",
-        version: "1.1.0",
-        description: "浏览 Windows 已连接的 SMB 共享（UNC 或映射盘）。首次连接填共享路径；缩略图缓存在本机。确认使用后图库节点可直接作为图片输入给连到的节点，也可加入画布成为图片节点。",
+        version: "1.2.0",
+        description: "浏览 Windows 已连接的 SMB 共享（UNC 或映射盘）。首次连接填共享路径；支持图片和视频，缩略图缓存在本机。确认使用后图库节点可直接作为图片/视频输入给连到的节点，也可加入画布成为对应的图片/视频节点。",
         defaultEnabled: true,
         nodes: [
             {
@@ -899,7 +1160,7 @@ export default function (runtime) {
                 showInCreateMenu: true,
                 defaultSize: { width: 860, height: 680 },
                 hasSourceHandle: true,
-                resource: selectedImageResource,
+                resource: selectedMediaResource,
                 Content,
             },
         ],
