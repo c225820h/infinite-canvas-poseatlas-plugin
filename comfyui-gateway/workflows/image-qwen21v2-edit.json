@@ -2,11 +2,11 @@
   "422": {
     "class_type": "SaveImage",
     "inputs": {
+      "filename_prefix": "QW21-",
       "images": [
         "429",
         0
-      ],
-      "filename_prefix": "QW21-%date:yyyyMMddhhmmss%"
+      ]
     }
   },
   "429": {
@@ -25,6 +25,9 @@
   "430": {
     "class_type": "TextEncodeQwenImage21",
     "inputs": {
+      "prompt": "把<image2>中人物的姿势改成与<image1>中的姿势一致。将<image1>严格作为姿势参考，只从中提取头部与躯干的朝向、倾斜关系和身体重心，四肢的位置与关节角度，双手的位置与手势；不继承<image1>中的人物长相、发型、服装、线稿风格、人体比例或背景。保留<image2>中人物原有的面部特征、五官、肤色、发型、发色和自然身体比例；保留其原有服装与配饰，包括剪裁、版型、合身程度、颜色、面料纹理及覆盖范围。让服装随新姿势自然起褶、拉伸和垂坠，贴合身体并保持原有款式。保持<image2>原有的场景、背景、光线方向与色温、镜头角度、景别和裁切构图不变，只改变人物的姿势。",
+      "negative_prompt": "",
+      "resolution": 0,
       "clip": [
         "452",
         0
@@ -32,10 +35,7 @@
       "vae": [
         "453",
         0
-      ],
-      "negative_prompt": "",
-      "resolution": 0,
-      "prompt": ""
+      ]
     }
   },
   "443": {
@@ -89,17 +89,18 @@
   "446": {
     "class_type": "QwenImage21Cache",
     "inputs": {
-      "model": [
-        "459",
-        0
-      ],
       "device": "auto",
-      "dtype": "default"
+      "dtype": "default",
+      "model": [
+        "460",
+        0
+      ]
     }
   },
   "450": {
     "class_type": "CFGGuider",
     "inputs": {
+      "cfg": 1,
       "model": [
         "446",
         0
@@ -111,8 +112,7 @@
       "negative": [
         "430",
         1
-      ],
-      "cfg": 1
+      ]
     }
   },
   "452": {
@@ -132,27 +132,16 @@
   "456": {
     "class_type": "RandomNoise",
     "inputs": {
-      "noise_seed": 123456789
+      "noise_seed": 443964591913777
     },
     "_meta": {
       "title": "Random Noise"
     }
   },
-  "459": {
-    "class_type": "LoraLoaderModelOnly",
-    "inputs": {
-      "model": [
-        "460",
-        0
-      ],
-      "lora_name": "Qwen-功能2.1\\Qwen2.1 一致性无偏移_GH_V1.0.safetensors",
-      "strength_model": 0.48
-    }
-  },
   "460": {
     "class_type": "UNETLoader",
     "inputs": {
-      "unet_name": "Qwen\\qwen_image_2.1_turbo_int8_convrot.safetensors",
+      "unet_name": "qwen_image_2.1_bf16.safetensors",
       "weight_dtype": "default"
     }
   },
