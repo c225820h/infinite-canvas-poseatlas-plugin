@@ -6,7 +6,7 @@ import { CustomWorkflowGraphPanel } from "@/components/layout/custom-workflow-im
 import { CustomWorkflowBubblePanel } from "@/components/layout/custom-workflow-bubble-panel";
 import { CustomWorkflowT2iPanel } from "@/components/layout/custom-workflow-t2i-panel";
 import { createWorkflowField, isSpecialWorkflowInput, suggestWorkflowFields } from "@/lib/canvas/custom-workflow-fields";
-import { deleteFreeWorkflow, fetchFreeWorkflowGraph, fetchFreeWorkflowSources, importFreeWorkflow, importUploadedFreeWorkflow, saveFreeWorkflowParams, type FreeWorkflowGraph, type FreeWorkflowGraphInput, type FreeWorkflowGraphNode, type FreeWorkflowParam, type FreeWorkflowSource, type FreeWorkflowSummary } from "@/services/api/free-workflow";
+import { deleteFreeWorkflow, ensureFreeWorkflow, fetchFreeWorkflowGraph, fetchFreeWorkflowSources, importUploadedFreeWorkflow, saveFreeWorkflowParams, type FreeWorkflowGraph, type FreeWorkflowGraphInput, type FreeWorkflowGraphNode, type FreeWorkflowParam, type FreeWorkflowSource, type FreeWorkflowSummary } from "@/services/api/free-workflow";
 import {
     customWorkflowModeLabels,
     customWorkflowModeOptions,
@@ -112,7 +112,7 @@ export function CustomWorkflowImportDialog({ open, config, onClose }: CustomWork
         setScanned(null);
         setWorkspaceOpen(false);
         try {
-            const workflow = await importFreeWorkflow(config, relative);
+            const workflow = await ensureFreeWorkflow(config, relative);
             if (request !== scanSeqRef.current) return;
             setScanned(workflow);
             const nextKind = kindTouchedRef.current && kind ? kind : workflow.kind || kind || "image";

@@ -16,10 +16,10 @@ import { requestImagePromptOptimize } from "@/services/api/image";
 import { usePromptCapabilities } from "@/hooks/use-prompt-capabilities";
 import {
     archiveFreeWorkflow,
+    ensureFreeWorkflow,
     fetchFreeWorkflow,
     fetchFreeWorkflowSources,
     freeWorkflowComfyUrl,
-    importFreeWorkflow,
     syncFreeWorkflow,
     type FreeWorkflowPreset,
     type FreeWorkflowSource,
@@ -190,7 +190,7 @@ export function CanvasFreeCardPanel({ node, nodes, connectedNodes, isRunning, on
         if (!relative) return;
         setImporting(true);
         try {
-            const next = await importFreeWorkflow(config, relative);
+            const next = await ensureFreeWorkflow(config, relative);
             setCard(next, { resetSettings: true });
             message.success(t("canvas.freeCard.imported"));
         } catch (error) {

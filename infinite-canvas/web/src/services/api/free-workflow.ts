@@ -324,6 +324,18 @@ export async function syncFreeWorkflow(config: AiConfig, id: string, force = fal
     }
 }
 
+/** 同一个 ComfyUI 源只保留一条自由工作流；扫描/选源时复用已有条目并刷新它。 */
+export async function ensureFreeWorkflow(config: AiConfig, relative: string): Promise<FreeWorkflowSummary> {
+    const sourceRel = String(relative || "").replace(/\\/g, "/");
+    const existing = (await fetchFreeWorkflows(config)).find((workflow) => workflow.sourceRel === sourceRel && !workflow.snapshot);
+    if (!existing) return importFreeWorkflow(config, sourceRel);
+    try {
+        return (await syncFreeWorkflow(config, existing.id)).workflow;
+    } catch {
+        return existing;
+    }
+}
+
 export async function archiveFreeWorkflow(config: AiConfig, id: string, archived = true, preset?: FreeWorkflowPreset): Promise<FreeWorkflowSummary> {
     const root = gatewayRoot(config);
     const response = await axios.patch<{ workflow?: FreeWorkflowSummary }>(`${root}/api/free-workflows/${encodeURIComponent(id)}`, { archived, preset }, { timeout: 30000 });
