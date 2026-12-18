@@ -6,12 +6,13 @@ import { useTranslation } from "react-i18next";
 import { BaseModelPicker, ModelPicker, WorkflowModelPicker } from "@/components/model-picker";
 import { CONFIG_COMPOSER_ENABLED } from "@/constant/canvas";
 import { LOCAL_ONLY } from "@/constant/app-mode";
-import { defaultConfig, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { defaultConfig, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { requestLyricsOptimize } from "@/services/api/audio-pipeline";
 import { resolveMediaUrl, uploadMediaFile } from "@/services/file-storage";
 
 import { useCanvasTheme } from "@/lib/canvas/use-canvas-theme";
 import { AUDIO_CONFIG_NODE_SIZE } from "@/lib/canvas/canvas-node-factory";
+import { nodePromptText, resolveModelForNode } from "@/lib/canvas/canvas-generation-helpers";
 import { AUDIO_EMOTIONS, AUDIO_GENRES, AUDIO_MODES, AUDIO_STYLE_PRESETS, DEFAULT_AUDIO_EMOTION, DEFAULT_AUDIO_GENRE, audioModeLabel, audioStylePresetOf, composeAudioStyle, normalizeAudioStyle, songLyricsDuration } from "@/lib/canvas/audio-options";
 import { videoModelModePatch } from "@/lib/canvas/video-model-mode";
 import { CanvasImageSettingsPopover } from "./canvas-image-settings-popover";
@@ -83,7 +84,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, connected
     const audioSourceReady = Boolean(config.audioSourceKey) || inputSummary.audioCount >= 1;
     const audioReferenceReady = Boolean(config.audioReferenceKey) || inputSummary.audioCount >= (config.audioSourceKey ? 1 : 2);
     const audioVoiceReady = audioSourceReady && audioReferenceReady;
-    const hasComposerContent = Boolean((mode === "audio" ? mainText : node.metadata?.composerContent ?? node.metadata?.prompt ?? "").trim());
+    const hasComposerContent = Boolean((mode === "audio" ? mainText : nodePromptText(node.metadata)).trim());
     const hasStyleContent = mode === "audio" && audioMode === "song" && Boolean(styleDraft.trim() || config.audioStyle?.trim() || audioStylePresetOf(config.audioStyle));
     const audioSongHasContent = hasComposerContent || hasStyleContent;
     const canGenerate =
@@ -190,7 +191,14 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, connected
                         size="small"
                         className="canvas-config-mode !rounded-md !p-0.5"
                         value={mode}
-                        onChange={(value) => onConfigChange(node.id, { generationMode: value as CanvasGenerationMode, ...(value === "audio" ? { model: resolveModelForCapability(globalConfig, undefined, "audio") } : {}) })}
+                        onChange={(value) => {
+                            const nextMode = value as CanvasGenerationMode;
+                            const nextModel = resolveModelForNode(globalConfig, node.metadata?.model, nextMode);
+                            onConfigChange(node.id, {
+                                generationMode: nextMode,
+                                ...(nextModel !== node.metadata?.model ? { model: nextModel } : {}),
+                            });
+                        }}
                         options={[
                             {
                                 value: "image",
@@ -419,15 +427,15 @@ function InputChip({ label, value, style }: { label: string; value: string; styl
 }
 
 function audioMainText(metadata: CanvasNodeMetadata | undefined, mode: string) {
-    if (mode === "song") return metadata?.audioSongText ?? metadata?.composerContent ?? metadata?.prompt ?? "";
-    if (mode === "dialogue") return metadata?.audioDialogueText ?? metadata?.composerContent ?? metadata?.prompt ?? "";
+    if (mode === "song") return nodePromptText(metadata, metadata?.audioSongText);
+    if (mode === "dialogue") return nodePromptText(metadata, metadata?.audioDialogueText);
     return "";
 }
 
 function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode: CanvasGenerationMode): AiConfig {
     return {
         ...globalConfig,
-        model: resolveModelForCapability(globalConfig, node.metadata?.model, mode),
+        model: resolveModelForNode(globalConfig, node.metadata?.model, mode),
         reasoningEffort: node.metadata?.reasoningEffort || globalConfig.reasoningEffort || defaultConfig.reasoningEffort,
         quality: node.metadata?.quality || globalConfig.quality || defaultConfig.quality,
         size: node.metadata?.size || globalConfig.size || defaultConfig.size,

@@ -1,5 +1,5 @@
-import { defaultConfig, resolveModelForCapability, type AiConfig } from "@/stores/use-config-store";
-import { isCustomWorkflowModel } from "@/stores/use-custom-workflow-store";
+import { defaultConfig, resolveModelForCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { findCustomWorkflow, isCustomWorkflowModel } from "@/stores/use-custom-workflow-store";
 import i18n from "@/i18n";
 import { ensureImagePreview, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { resolveMediaUrl } from "@/services/file-storage";
@@ -21,6 +21,32 @@ export function audioExtension(mimeType?: string) {
     if (mimeType?.includes("flac")) return "flac";
     if (mimeType?.includes("pcm")) return "pcm";
     return "mp3";
+}
+
+export function firstNonEmptyText(...values: Array<string | null | undefined>) {
+    for (const value of values) {
+        if (typeof value === "string" && value.trim()) return value;
+    }
+    return "";
+}
+
+/** 生成卡的面板内容、提示词回写和生成入口都可能更新提示词；空串不能遮住另一个字段。 */
+export function nodePromptText(metadata: CanvasNodeMetadata | undefined, ...fallbacks: Array<string | null | undefined>) {
+    return firstNonEmptyText(metadata?.composerContent, metadata?.prompt, ...fallbacks);
+}
+
+/**
+ * 自定义工作流只声明 image / video 两种可生成类型；切换生成配置模式时，
+ * 不能继续保留另一种类型的自定义工作流。已删除或停用的选择仍保留，交由现有校验提示。
+ */
+export function resolveModelForNode(config: AiConfig, currentModel: string | undefined, capability: ModelCapability): string {
+    if (currentModel && isCustomWorkflowModel(currentModel)) {
+        const workflow = findCustomWorkflow(currentModel);
+        if (!workflow) return currentModel;
+        if (workflow.outputType === capability) return currentModel;
+        return resolveModelForCapability(config, undefined, capability);
+    }
+    return resolveModelForCapability(config, currentModel, capability);
 }
 
 export function generationReferenceUrls(context: { referenceImages: ReferenceImage[]; referenceVideos: Array<{ storageKey?: string; url?: string }>; referenceAudios?: Array<{ storageKey?: string; url?: string }> }) {
@@ -113,7 +139,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         ...config,
         seed,
         seedFixed: seedFixed ? "true" : "false",
-        model: node?.metadata?.model && isCustomWorkflowModel(node.metadata.model) ? node.metadata.model : resolveModelForCapability(config, node?.metadata?.model, mode),
+        model: resolveModelForNode(config, node?.metadata?.model, mode),
         reasoningEffort: node?.metadata?.reasoningEffort || config.reasoningEffort || defaultConfig.reasoningEffort,
         quality: node?.metadata?.quality || config.quality || defaultConfig.quality,
         size: node?.metadata?.size || config.size || defaultConfig.size,

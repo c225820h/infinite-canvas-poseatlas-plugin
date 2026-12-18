@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { BaseModelPicker, ModelPicker, WorkflowModelPicker } from "@/components/model-picker";
 import { type FreeCardWorkflowSectionProps } from "@/components/canvas/free-card-workflow-section";
-import { channelModelOf, defaultConfig, modelImageInputs, modelOptionName, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { channelModelOf, defaultConfig, modelImageInputs, modelOptionName, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { customWorkflowLocalId, customWorkflowView, findCustomWorkflow, isCustomWorkflowModel, rescanStaleCustomWorkflows, useCustomWorkflowStore } from "@/stores/use-custom-workflow-store";
 import { requestLyricsOptimize } from "@/services/api/audio-pipeline";
 import { resolveMediaUrl, uploadMediaFile } from "@/services/file-storage";
@@ -14,6 +14,7 @@ import { LOCAL_GATEWAY_ORIGIN } from "@/constant/app-mode";
 
 import { useCanvasTheme } from "@/lib/canvas/use-canvas-theme";
 import { AUDIO_EMOTIONS, AUDIO_GENRES, AUDIO_MODES, AUDIO_STYLE_PRESETS, DEFAULT_AUDIO_EMOTION, DEFAULT_AUDIO_GENRE, audioModeLabel, audioStylePresetOf, composeAudioStyle, normalizeAudioStyle, songLyricsDuration } from "@/lib/canvas/audio-options";
+import { nodePromptText, resolveModelForNode } from "@/lib/canvas/canvas-generation-helpers";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
 import { CanvasImageSettingsPopover } from "./canvas-image-settings-popover";
 import { CanvasAudioSettingsPopover, type CanvasAudioSettingKey } from "./canvas-audio-settings-popover";
@@ -80,7 +81,7 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
     const hasTextContent = node.type === CanvasNodeType.Text && Boolean(node.metadata?.content?.trim());
     const hasImageContent = node.type === CanvasNodeType.Image && Boolean(node.metadata?.content);
     const isEditingExistingContent = hasTextContent || hasImageContent;
-    const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
+    const [prompt, setPrompt] = useState(nodePromptText(node.metadata));
     const [draft, setDraft] = useState(prompt);
     const draftRef = useRef(draft);
     const promptRef = useRef(prompt);
@@ -268,7 +269,7 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
     // Restore prompts only when switching nodes; preserve the current input after generation on the same node.
     useEffect(() => {
         if (hasCustomTextTabs) return;
-        const initial = mode === "audio" ? audioTextForMode(node.metadata, config.audioMode) : node.metadata?.composerContent ?? node.metadata?.prompt ?? "";
+        const initial = mode === "audio" ? audioTextForMode(node.metadata, config.audioMode) : nodePromptText(node.metadata);
         setPrompt(initial);
         setDraft(initial);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1332,15 +1333,15 @@ function defaultMode(type: CanvasNodeData["type"]): CanvasNodeGenerationMode {
 }
 
 function audioTextForMode(metadata: CanvasNodeData["metadata"], mode: string | undefined) {
-    if (mode === "song") return metadata?.audioSongText ?? metadata?.composerContent ?? metadata?.prompt ?? "";
-    if (mode === "dialogue") return metadata?.audioDialogueText ?? metadata?.composerContent ?? metadata?.prompt ?? "";
+    if (mode === "song") return nodePromptText(metadata, metadata?.audioSongText);
+    if (mode === "dialogue") return nodePromptText(metadata, metadata?.audioDialogueText);
     return "";
 }
 
 function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode: CanvasNodeGenerationMode): AiConfig {
     return {
         ...globalConfig,
-        model: node.metadata?.model && isCustomWorkflowModel(node.metadata.model) ? node.metadata.model : resolveModelForCapability(globalConfig, node.metadata?.model, mode),
+        model: resolveModelForNode(globalConfig, node.metadata?.model, mode),
         reasoningEffort: node.metadata?.reasoningEffort || globalConfig.reasoningEffort || defaultConfig.reasoningEffort,
         quality: node.metadata?.quality || globalConfig.quality || defaultConfig.quality,
         size: node.metadata?.size || globalConfig.size || defaultConfig.size,

@@ -104,6 +104,7 @@ import {
     imageExtension,
     isAudioFile,
     isGenerationCanceled,
+    nodePromptText,
     resetInterruptedGeneration,
     clearStaleNodeErrors,
     resolveMetadataReferences,
@@ -3363,7 +3364,7 @@ function InfiniteCanvasPage() {
 
     const draftVideoNode = useCallback(
         async (node: CanvasNodeData) => {
-            const basePrompt = (node.metadata?.composerContent ?? node.metadata?.prompt ?? "").trim();
+            const basePrompt = nodePromptText(node.metadata).trim();
             if (!basePrompt) {
                 message.warning(t("canvas.nodeToolbar.noPrompt"));
                 return;
@@ -4108,7 +4109,8 @@ function InfiniteCanvasPage() {
         async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => {
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
-            const requestedModel = sourceNode?.metadata?.model || "";
+            // 模式切换后旧的节点模型可能已不适用（尤其是自定义工作流）；以后者为准。
+            const requestedModel = generationConfig.model || sourceNode?.metadata?.model || "";
             const customWorkflow = isCustomWorkflowModel(requestedModel) ? findCustomWorkflow(requestedModel) : null;
             if (isCustomWorkflowModel(requestedModel) && !customWorkflow) {
                 message.error("自选工作流不存在，请重新选择");
@@ -8075,7 +8077,7 @@ function InfiniteCanvasPage() {
                     <CanvasConfigComposer
                         nodeId={panelNode.id}
                         nodes={nodes}
-                        value={panelNode.metadata?.composerContent ?? panelNode.metadata?.prompt ?? ""}
+                        value={nodePromptText(panelNode.metadata)}
                         inputs={configInputsById.get(panelNode.id) || []}
                         connectedNodes={connectedNodesByNodeId.get(panelNode.id) || []}
                         onChange={(composerContent) => handleConfigNodeChange(panelNode.id, { composerContent })}
@@ -8153,7 +8155,7 @@ function InfiniteCanvasPage() {
                 onStop={confirmStopGeneration}
                 onGenerate={(nodeId, prompt) => {
                     const target = nodesRef.current.find((item) => item.id === nodeId);
-                    void handleGenerateNode(nodeId, target?.metadata?.generationMode || "image", prompt ?? target?.metadata?.composerContent ?? target?.metadata?.prompt ?? "");
+                    void handleGenerateNode(nodeId, target?.metadata?.generationMode || "image", prompt ?? nodePromptText(target?.metadata));
                 }}
             />
             ),
@@ -8572,7 +8574,7 @@ function InfiniteCanvasPage() {
                     <CanvasNodeOutpaintDialog
                         dataUrl={outpaintNode.metadata.content}
                         open={Boolean(outpaintNode)}
-                        promptDefault={outpaintNode.metadata.composerContent ?? outpaintNode.metadata.prompt ?? ""}
+                        promptDefault={nodePromptText(outpaintNode.metadata)}
                         onClose={() => setOutpaintNodeId(null)}
                         onConfirm={(payload) => void outpaintImageNode(outpaintNode!, payload)}
                     />
@@ -8582,7 +8584,7 @@ function InfiniteCanvasPage() {
                     <CanvasNodeMossLayoutDialog
                         open={Boolean(mossLayoutNode)}
                         dataUrl={mossLayoutNode.metadata?.content}
-                        promptDefault={mossLayoutNode.metadata?.composerContent ?? mossLayoutNode.metadata?.prompt ?? ""}
+                        promptDefault={nodePromptText(mossLayoutNode.metadata)}
                         size={mossLayoutNode.metadata?.size}
                         modelLabel="MOSS-Image"
                         layout={mossLayoutNode.metadata?.layout}

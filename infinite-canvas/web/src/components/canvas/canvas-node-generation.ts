@@ -44,8 +44,13 @@ export type NodeGenerationInput = NodeGenerationResourceInput | NodeGenerationGr
 export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], prompt: string): NodeGenerationContext {
     const inputs = buildNodeGenerationInputs(nodeId, nodes, connections);
     const sourceNode = nodes.find((node) => node.id === nodeId);
-    if (sourceNode?.type === CanvasNodeType.Config && Boolean(sourceNode.metadata?.composerContent?.trim())) {
-        return buildComposerGenerationContext(inputs, prompt);
+    let activePrompt = prompt;
+    if (sourceNode?.type === CanvasNodeType.Config) {
+        const composer = sourceNode.metadata?.composerContent || "";
+        activePrompt = prompt.trim() ? prompt : composer.trim() ? composer : sourceNode.metadata?.prompt || "";
+        // 只有显式 @ 引用时才走“组装提示词”的选择性上下文；外部写回的普通提示词
+        // 不能把上游文本/图片/视频/音频整批屏蔽掉。
+        if (/@\[node:[^\]]+\]/.test(activePrompt)) return buildComposerGenerationContext(inputs, activePrompt);
     }
 
     const resourceInputs = flattenGenerationInputs(inputs);
@@ -57,7 +62,7 @@ export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData
     const loras = resourceInputs.flatMap((input) => (input.type === "lora" ? input.loras || [] : []));
 
     return {
-        prompt: upstreamText ? `${prompt}\n\n${upstreamText}` : prompt,
+        prompt: upstreamText ? `${activePrompt}\n\n${upstreamText}` : activePrompt,
         referenceImages,
         referenceVideos,
         referenceAudios,

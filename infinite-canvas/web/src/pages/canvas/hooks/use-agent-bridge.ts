@@ -5,6 +5,7 @@ import { getNodeSpec } from "@/constant/canvas";
 import { DSH_EMBEDDED } from "@/constant/runtime-config";
 import { useAgentStore } from "@/stores/use-agent-store";
 import { applyCanvasAgentOps, type CanvasAgentOp, type CanvasAgentSnapshot } from "@/lib/canvas/canvas-agent-ops";
+import { nodePromptText } from "@/lib/canvas/canvas-generation-helpers";
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import type { CanvasConnection, CanvasNodeData, ContextMenuState, Position, ViewportTransform } from "@/types/canvas";
 
@@ -120,7 +121,7 @@ export function useAgentBridge(params: AgentBridgeParams) {
                 queueMicrotask(() =>
                     generationOps.forEach((op) => {
                         const target = nodesRef.current.find((node) => node.id === op.nodeId);
-                        const prompt = op.prompt?.trim() ? op.prompt : (target?.metadata?.composerContent ?? target?.metadata?.prompt ?? "");
+                        const prompt = op.prompt?.trim() ? op.prompt : nodePromptText(target?.metadata);
                         void generateNodeRef.current?.(op.nodeId, op.mode || target?.metadata?.generationMode || "image", prompt);
                     }),
                 );
