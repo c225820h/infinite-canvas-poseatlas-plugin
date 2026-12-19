@@ -118,6 +118,26 @@ for (const operation of ["history", "view"]) {
   });
 }
 
+test("submit asks ComfyUI for sampler previews only when previews are enabled", async () => {
+  const bodies = [];
+  const { server, port } = await listen(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ prompt_id: "prompt-1", number: 1 }));
+  });
+  const comfy = createComfyClient({ baseUrl: `http://127.0.0.1:${port}`, retryAttempts: 1 });
+  try {
+    await comfy.submit({ 1: { class_type: "Test", inputs: {} } }, { previewMethod: "latent2rgb" });
+    assert.equal(bodies[0].extra_data?.preview_method, "latent2rgb");
+    await comfy.submit({ 1: { class_type: "Test", inputs: {} } }, { previewEnabled: false, previewMethod: "latent2rgb" });
+    assert.equal(bodies[1].extra_data, undefined);
+  } finally {
+    await close(server);
+  }
+});
+
 test("interrupt and cancel propagate downstream cancellation failures", async () => {
   const { server, port } = await listen((req, res) => {
     if (req.url === "/queue") {

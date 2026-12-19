@@ -152,7 +152,12 @@ export async function runWorkflow({ entry, context, comfy, timeoutMs = 10 * 60 *
     logger?.info?.(`LoRA ${entry.name}: ${loraResult.applied.map((item) => `${path.basename(item.name)}@${item.strength}`).join(" -> ")}`);
   }
   const attemptOnce = async () => {
-    const submitted = await comfy.submit(workflow, { signal, requestId, previewEnabled: params?.preview !== false });
+    const submitted = await comfy.submit(workflow, {
+      signal,
+      requestId,
+      previewEnabled: params?.preview !== false,
+      previewMethod: "latent2rgb",
+    });
     const promptId = submitted.promptId;
     let running = true;
     let cancelPromise = null;

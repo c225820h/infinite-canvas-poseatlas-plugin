@@ -179,14 +179,15 @@ export function createComfyClient({ baseUrl, timeoutMs = 10 * 60 * 1000, retryAt
     throw lastError;
   }
 
-  async function submit(workflow, { clientId = randomId("canvas-"), signal, requestId, previewEnabled = true } = {}) {
+  async function submit(workflow, { clientId = randomId("canvas-"), signal, requestId, previewEnabled = true, previewMethod = "" } = {}) {
     if (previewHub) {
       await previewHub.ensure(clientId).catch(() => false);
     }
+    const extraData = previewEnabled && previewMethod ? { preview_method: previewMethod } : undefined;
     const data = await request("/prompt", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ prompt: workflow, client_id: clientId }),
+      body: JSON.stringify({ prompt: workflow, client_id: clientId, ...(extraData ? { extra_data: extraData } : {}) }),
       signal,
     });
     const nodeErrors = formatNodeErrors(data?.node_errors);
