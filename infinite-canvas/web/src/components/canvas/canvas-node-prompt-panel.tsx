@@ -21,6 +21,7 @@ import { CanvasAudioSettingsPopover, type CanvasAudioSettingKey } from "./canvas
 import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
 import { CanvasTextSettingsPopover } from "./canvas-text-settings-popover";
 import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData } from "@/types/canvas";
+import { inferMediaRatio } from "@/lib/media-size";
 import { captureVideoFrame } from "@/lib/canvas/canvas-video-frame";
 import { CanvasNodeCropDialog } from "./canvas-node-crop-dialog";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
@@ -1001,7 +1002,18 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
                                 config={config}
                                 placement="topLeft"
                                 buttonClassName="!h-10 !max-w-[190px] !justify-start !rounded-full !px-3"
-                                onConfigChange={(key, value) => onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value })}
+                                onConfigChange={(key, value) => {
+                                    if (key === "count") {
+                                        onConfigChange(node.id, { count: Number(value) || 1 });
+                                        return;
+                                    }
+                                    const patch = { [key]: value } as Partial<NonNullable<CanvasNodeData["metadata"]>>;
+                                    if (key === "size" && node.type === CanvasNodeType.FreeCard) {
+                                        const ratio = inferMediaRatio(value);
+                                        if (ratio !== "auto") patch.aspectRatio = ratio;
+                                    }
+                                    onConfigChange(node.id, patch);
+                                }}
                                 onParamsChange={(params) => onConfigChange(node.id, { params: { ...node.metadata?.params, ...params } })}
                                 customWorkflow={customWorkflow}
                                 template={customWorkflow?.template}

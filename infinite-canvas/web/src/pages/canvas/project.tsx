@@ -111,7 +111,7 @@ import {
     sourceNodeReferenceImages,
 } from "@/lib/canvas/canvas-generation-helpers";
 import { getNodeDefinition, isBuiltinNodeType as isBuiltinType, isRegisteredNodeType, useNodeRegistryVersion } from "@/lib/canvas/node-registry";
-import { inferVideoRatio, normalizePixelSize, parsePixelSize } from "@/lib/media-size";
+import { inferMediaRatio, inferVideoRatio, normalizePixelSize, parsePixelSize } from "@/lib/media-size";
 import { registerBuiltinNodes } from "@/components/canvas/nodes/builtin-nodes";
 import { CanvasPluginManagerModal } from "@/components/canvas/canvas-plugin-manager-modal";
 import { CanvasRefreshShell } from "@/components/canvas/canvas-refresh-shell";
@@ -5192,7 +5192,8 @@ function InfiniteCanvasPage() {
                 const references = context.referenceImages.slice(0, Math.max(0, info.imageInputs));
                 const count = info.count != null ? Math.max(1, Math.min(15, Math.floor(Number(sourceNode.metadata?.count ?? info.count) || 1))) : 1;
                 const size = normalizePixelSize(sourceNode.metadata?.size || (info.size ? `${info.size.width}x${info.size.height}` : undefined));
-                const ratio = sourceNode.metadata?.aspectRatio || info.aspectRatio || "";
+                const selectedRatio = inferMediaRatio(sourceNode.metadata?.size || size || "", "auto");
+                const ratio = selectedRatio !== "auto" ? selectedRatio : sourceNode.metadata?.aspectRatio || info.aspectRatio || "";
                 const seed = sourceNode.metadata?.seed || info.seed || "";
                 const seedFixed = (sourceNode.metadata?.seedFixed || "false") === "true";
 
