@@ -118,6 +118,7 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
     const textTabsSignature = textTabs.map(textKeyOf).join("|");
     const customTexts = node.metadata?.customTexts || {};
     const textValueOf = (item: (typeof textTabs)[number] | undefined) => item ? String(customTexts[textKeyOf(item)] ?? item.default ?? "") : "";
+    const workflowDefaultText = textValueOf(defaultTextTab || textTabs[0]);
     const textNameOf = (item: (typeof textTabs)[number]) => textNames[textKeyOf(item)] || item.label || "文本输入";
     const [activeTextKey, setActiveTextKey] = useState("");
     const [editingTextTab, setEditingTextTab] = useState<string | null>(null);
@@ -262,14 +263,14 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
         const key = textKeyOf(preferred);
         setActiveTextKey(key);
         setDraft(textValueOf(preferred));
-        setPrompt(node.metadata?.prompt ?? textValueOf(preferred));
+        setPrompt(nodePromptText(node.metadata) || textValueOf(preferred));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [node.id, textTabsSignature]);
 
     // Restore prompts only when switching nodes; preserve the current input after generation on the same node.
     useEffect(() => {
         if (hasCustomTextTabs) return;
-        const initial = mode === "audio" ? audioTextForMode(node.metadata, config.audioMode) : nodePromptText(node.metadata);
+        const initial = mode === "audio" ? audioTextForMode(node.metadata, config.audioMode) : nodePromptText(node.metadata) || workflowDefaultText;
         setPrompt(initial);
         setDraft(initial);
         // eslint-disable-next-line react-hooks/exhaustive-deps
