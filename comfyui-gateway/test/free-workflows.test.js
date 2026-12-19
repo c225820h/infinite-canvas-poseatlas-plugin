@@ -435,3 +435,36 @@ test("UI conversion skips frontend-only group control nodes", () => {
   assert.equal(result.workflow["2"], undefined);
   assert.equal(result.warnings.some((warning) => warning.includes("UI 辅助节点")), false);
 });
+
+test("health accepts dynamic combo keys such as SaveImageAdvanced format", async () => {
+  const dataDir = await fsp.mkdtemp(path.join(os.tmpdir(), "free-workflows-health-"));
+  try {
+    const dynamicInfo = {
+      SaveImageAdvanced: {
+        input: {
+          required: {
+            images: ["IMAGE", {}],
+            filename_prefix: ["STRING", {}],
+            format: ["COMFY_DYNAMICCOMBO_V3", { options: [{ key: "png", inputs: {} }, { key: "exr", inputs: {} }, { key: "avif", inputs: {} }] }],
+          },
+        },
+      },
+      LoadImage: { input: { required: { image: [["input.png"], {}] } } },
+    };
+    const store = createFreeWorkflowStore({ dataDir, comfy: { objectInfo: async () => dynamicInfo } });
+    const entry = {
+      id: "health-dynamic-combo",
+      workflow: {
+        1: { class_type: "SaveImageAdvanced", inputs: { images: ["2", 0], filename_prefix: "qwen", format: "png", "format.bit_depth": "8-bit", "format.input_color_space": "sRGB" } },
+        2: { class_type: "LoadImage", inputs: { image: "input.png" } },
+      },
+      bindings: { textInputs: [] },
+      pageIds: [],
+      warnings: [],
+    };
+    const result = await store.health(entry);
+    assert.deepEqual(result.missingModels, []);
+  } finally {
+    await fsp.rm(dataDir, { recursive: true, force: true });
+  }
+});

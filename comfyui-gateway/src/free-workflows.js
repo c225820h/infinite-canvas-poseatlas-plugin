@@ -892,6 +892,15 @@ export function createFreeWorkflowStore({ dataDir, comfyWorkflowsDir = "", getCo
     };
   }
 
+  function comboOptionStrings(spec) {
+    const raw = Array.isArray(spec?.[0]) ? spec[0] : spec?.[1]?.options;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((option) => (option && typeof option === "object" ? option.key ?? option.value ?? option.name : option))
+      .filter((value) => value !== undefined && value !== null && String(value) !== "")
+      .map(String);
+  }
+
   // 只读体检：给 Agent 的 G3/G4 用，不提交 /prompt。
   async function health(entry, flowId = "") {
     await ensureBindings(entry);
@@ -924,9 +933,9 @@ export function createFreeWorkflowStore({ dataDir, comfyWorkflowsDir = "", getCo
           if (/^(image|video|audio)$/i.test(inputName)) continue;
           const value = node.inputs?.[inputName];
           if (Array.isArray(value) || value === undefined || value === null || String(value) === "" || /^none$/i.test(String(value))) continue;
-          const options = Array.isArray(spec?.[0]) ? spec[0] : Array.isArray(spec?.[1]?.options) ? spec[1].options : null;
-          if (!options?.length) continue;
-          if (!options.map(String).includes(String(value))) missingModels.push({ node: String(nodeId), input: inputName, value: String(value), classType: node.class_type, options: options.slice(0, 20) });
+          const options = comboOptionStrings(spec);
+          if (!options.length) continue;
+          if (!options.includes(String(value))) missingModels.push({ node: String(nodeId), input: inputName, value: String(value), classType: node.class_type, options: options.slice(0, 20) });
         }
       }
     }
