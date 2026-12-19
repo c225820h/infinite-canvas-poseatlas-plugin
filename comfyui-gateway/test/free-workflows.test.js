@@ -436,6 +436,34 @@ test("UI conversion skips frontend-only group control nodes", () => {
   assert.equal(result.warnings.some((warning) => warning.includes("UI 辅助节点")), false);
 });
 
+test("LoadImage bindings follow the target image input order", () => {
+  const info = {
+    ...objectInfo,
+    TextEncodeQwenImage21: {
+      input: {
+        required: {
+          "images.image_1": ["IMAGE", {}],
+          "images.image_2": ["IMAGE", {}],
+        },
+      },
+    },
+  };
+  const workflow = {
+    10: { class_type: "LoadImage", inputs: { image: "first-default.png" } },
+    20: { class_type: "LoadImage", inputs: { image: "second-default.png" } },
+    30: {
+      class_type: "TextEncodeQwenImage21",
+      inputs: {
+        "images.image_1": ["20", 0],
+        "images.image_2": ["10", 0],
+      },
+    },
+    40: { class_type: "SaveImage", inputs: { images: ["30", 0], filename_prefix: "out" } },
+  };
+  const bindings = detectFreeBindings(workflow, info);
+  assert.deepEqual(bindings.images.map((item) => item.node), ["20", "10"]);
+});
+
 test("health accepts dynamic combo keys such as SaveImageAdvanced format", async () => {
   const dataDir = await fsp.mkdtemp(path.join(os.tmpdir(), "free-workflows-health-"));
   try {

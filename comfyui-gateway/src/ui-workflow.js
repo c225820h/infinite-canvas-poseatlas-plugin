@@ -907,6 +907,19 @@ export function detectFreeBindings(workflow, objectInfo = {}) {
   const outputType = outputs.some(([, node]) => isVideoOutputClass(node.class_type)) ? "video" : outputs.some(([, node]) => isImageOutputClass(node.class_type)) ? "image" : null;
   const roots = outputs.length ? outputs.map(([id]) => id) : entries.map(([id]) => id);
   const reachable = reachableNodes(workflow, roots);
+  const imageInputRanks = new Map();
+  for (const [nodeId, node] of entries) {
+    if (!reachable.has(nodeId)) continue;
+    for (const [inputName, value] of Object.entries(node.inputs || {})) {
+      if (!isInputLink(value)) continue;
+      const rank = imageInputOrdinal(inputName);
+      if (rank === null) continue;
+      const sourceId = String(value[0]);
+      if (!/^LoadImage/.test(String(workflow[sourceId]?.class_type || ""))) continue;
+      const current = imageInputRanks.get(sourceId);
+      if (current === undefined || rank < current) imageInputRanks.set(sourceId, rank);
+    }
+  }
   const warnings = [];
   if (!outputType) warnings.push("没有找到 SaveImage / SaveVideo 输出节点");
 
@@ -1018,9 +1031,16 @@ export function detectFreeBindings(workflow, objectInfo = {}) {
     .sort(([a], [b]) => Number(a) - Number(b))
     .map(([id, node]) => ({ node: id, input: "image", title: node._meta?.title || node.class_type }));
 
-  const images = entries
-    .filter(([id, node]) => reachable.has(id) && /^LoadImage/.test(node.class_type) && typeof node.inputs?.image === "string" && !maskNodes.has(id))
-    .sort(([a], [b]) => Number(a) - Number(b))
+  const imageEntries = entries.filter(([id, node]) => reachable.has(id) && /^LoadImage/.test(node.class_type) && typeof node.inputs?.image === "string" && !maskNodes.has(id));
+  const ranked = imageEntries.length > 0 && imageEntries.every(([id]) => imageInputRanks.has(id));
+  const images = imageEntries
+    .sort(([a], [b]) => {
+      if (ranked) {
+        const order = imageInputRanks.get(a) - imageInputRanks.get(b);
+        if (order) return order;
+      }
+      return Number(a) - Number(b);
+    })
     .map(([id, node]) => ({ node: id, input: "image", title: node._meta?.title || node.class_type }));
 
   const sizes = entries
@@ -1077,6 +1097,11 @@ export function detectFreeBindings(workflow, objectInfo = {}) {
 
 // 识别"可整体旁路"的后处理阶段（超分/精修等）：从输出节点向上走 IMAGE 通道，
 // 收集连续的非核心 IMAGE→IMAGE 节点。边界靠类型/图结构，类名只用于起标签，兼容自制节点。
+function imageInputOrdinal(name) {
+  const match = String(name || "").match(/(?:^|[._\-\s])image[._\-\s]?(\d+)$/i);
+  return match ? Number(match[1]) : null;
+}
+
 function inputTypeOf(objectInfo, classType, name) {
   const info = objectInfo?.[classType]?.input;
   const spec = info?.required?.[name] ?? info?.optional?.[name];
